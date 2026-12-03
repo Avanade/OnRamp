@@ -78,12 +78,12 @@ Attribute | Description
 [`CodeGenPropertyMapAttribute`](./src/OnRamp/Config/CodeGenPropertyMapAttribute.cs) | Defines mandatory and documentation metadata for a string-keyed map of configuration objects.
 [`CodeGenJsonType`](./src/OnRamp/Config/CodeGenJsonType.cs) | Defines explicit non-null scalar types for generated references through `CodeGenPropertyAttribute.JsonTypes` or `CodeGenPropertyCollectionAttribute.ItemJsonTypes`; does not change runtime validation.
 [`CodeGenReplaceAttribute`](./src/OnRamp/Config/CodeGenReplaceAttribute.cs) | Declares a derived configuration type to use in place of another configuration type throughout a root configuration graph.
-[`CodeGenAppendOptionsAttribute`](./src/OnRamp/Config/CodeGenAppendOptionsAttribute.cs) | Appends valid values to an existing string property's options for a configuration type and its descendants.
+[`CodeGenOverridePropertyAttribute`](./src/OnRamp/Config/CodeGenOverridePropertyAttribute.cs) | Overrides documentation and validation metadata, or appends valid values to an existing string property's options, without redeclaring it.
 
 To add typed JSON properties to an existing nested configuration type without redeclaring the entire hierarchy, derive a replacement type and declare it on a derived root:
 
 ```csharp
-[CodeGenAppendOptions(nameof(PropertyConfig.Type), "datetime")]
+[CodeGenOverrideProperty(nameof(PropertyConfig.Type), AppendOptions = new[] { "datetime" })]
 public class ExtendedPropertyConfig : PropertyConfig
 {
     [JsonPropertyName("columnName")]
@@ -99,7 +99,7 @@ public class ExtendedEntityConfig : EntityConfig
 
 The replacement applies wherever `PropertyConfig` is referenced directly, in a collection, or in a map. Replacement declarations are gathered from the root type's class hierarchy; chained replacements resolve to the final derived type, and ambiguous sibling replacements are rejected. The root itself is selected by `configType` and cannot be replaced. `CodeGenerator` applies the mapping during deserialization, while `JsonSchemaGenerator.Generate<ExtendedEntityConfig>()` and `MarkdownDocumentationGenerator.Generate<ExtendedEntityConfig>()` use the same mapping for references. For direct deserialization, pass `OnRamp.Utility.JsonSerializer.CreateOptions(typeof(ExtendedEntityConfig))` as the `System.Text.Json` options.
 
-`CodeGenAppendOptions` extends an existing property's options without redeclaring it. The original options come first, followed by additions from base to derived types; duplicate additions are ignored using case-sensitive comparison. Validation, schema, and Markdown use the resulting list. The named CLR property must be a public, readable instance string property with a non-empty `CodeGenPropertyAttribute.Options` list; unrestricted or missing properties cannot be appended to. Existing generators may still need logic to handle a new value.
+`CodeGenOverrideProperty` changes existing metadata on a derived configuration type. It supports `Title`, `Description`, and `Markdown`, plus tri-state overrides for `IsMandatory`, `IsImportant`, and scalar-property `IsUnique`; `Unchanged` leaves the inherited value intact. `AppendOptions` extends an existing scalar property's allowed values without redeclaring it. The original options come first, followed by additions from base to derived types; duplicate additions are ignored using case-sensitive comparison. The named property must be a readable string with a non-empty `CodeGenPropertyAttribute.Options` list. Overrides are applied base to derived, so a later replacement can refine or reverse an earlier override. Runtime validation, JSON Schema, Markdown output, and Markdown property callbacks all use the effective metadata.
 
 For a map of configuration objects, annotate the property and prepare it from `PrepareAsync`:
 
@@ -427,7 +427,7 @@ For an example of advanced usage, see [`Beef.CodeGen.Core`](https://github.com/A
 
 To enable consumers of a code-generator to personalize, and/or override, the published code-generation behaviour the [Scripts](#Scripts) and [Templates](#Templates) can be overridden. This will avoid the need for a consumer to clone the solution and update unless absolutely neccessary. This is achieved by passing in `Assembly` references which contain embedded resources of the same name; the underlying [`CodeGenerator`](./src/OnRamp/CodeGenerator.cs) will use these and fall back to the original version where not overridden.
 
-Configuration .NET types can be extended in code by deriving replacement types and declaring them with [`CodeGenReplaceAttribute`](./src/OnRamp/Config/CodeGenReplaceAttribute.cs); [`CodeGenAppendOptionsAttribute`](./src/OnRamp/Config/CodeGenAppendOptionsAttribute.cs) can extend an existing property's allowed values. For untyped additions, [`ConfigBase.ExtraProperties`](./src/OnRamp/Config/ConfigBase.cs) captures additional input properties for use by templates. An [`IConfigEditor`](./src/OnRamp/Config/IConfigEditor.cs) can also modify configuration at runtime, while `ConfigBase.CustomProperties` provides a consistent place to set and reference custom values.
+Configuration .NET types can be extended in code by deriving replacement types and declaring them with [`CodeGenReplaceAttribute`](./src/OnRamp/Config/CodeGenReplaceAttribute.cs); [`CodeGenOverridePropertyAttribute`](./src/OnRamp/Config/CodeGenOverridePropertyAttribute.cs) can override metadata or extend an existing property's allowed values. For untyped additions, [`ConfigBase.ExtraProperties`](./src/OnRamp/Config/ConfigBase.cs) captures additional input properties for use by templates. An [`IConfigEditor`](./src/OnRamp/Config/IConfigEditor.cs) can also modify configuration at runtime, while `ConfigBase.CustomProperties` provides a consistent place to set and reference custom values.
 
 <br/>
 

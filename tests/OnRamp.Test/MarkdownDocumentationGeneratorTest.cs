@@ -139,6 +139,38 @@ namespace OnRamp.Test
         }
 
         /// <summary>
+        /// Verifies Markdown and property callbacks receive effective inherited metadata.
+        /// </summary>
+        [Test]
+        public void GenerateMarkdownWithInheritedPropertyMetadataOverrides()
+        {
+            InTemporaryDirectory(directory =>
+            {
+                string description = null;
+                MarkdownDocumentationGenerator.Generate<OptionalNameEntityConfig>(directory: directory, propertyData: property =>
+                {
+                    if (property.Type == typeof(OptionalNamePropertyConfig) && property.Name == "name")
+                        description = property.Psa.Description;
+                });
+
+                Assert.That(description, Is.EqualTo("An optional property name."));
+                var optional = File.ReadAllText(Path.Combine(directory, "Property.md"));
+                Assert.That(optional, Does.Contain("`name` | The property name."));
+                Assert.That(optional, Does.Contain("An optional property name."));
+                Assert.That(optional, Does.Not.Contain("**`name`**"));
+                Assert.That(optional, Does.Not.Contain("[Mandatory]"));
+
+                var requiredDirectory = Path.Combine(directory, "required");
+                Directory.CreateDirectory(requiredDirectory);
+                MarkdownDocumentationGenerator.Generate<RequiredNameEntityConfig>(directory: requiredDirectory);
+                var required = File.ReadAllText(Path.Combine(requiredDirectory, "Property.md"));
+                Assert.That(required, Does.Contain("**`name`** | The property name."));
+                Assert.That(required, Does.Contain("A required property name."));
+                Assert.That(required, Does.Contain("[Mandatory]"));
+            });
+        }
+
+        /// <summary>
         /// Verifies invalid append declarations fail reference generation before writing files.
         /// </summary>
         [TestCase(typeof(MissingOptionsEntityConfig), "property named 'Missing'")]

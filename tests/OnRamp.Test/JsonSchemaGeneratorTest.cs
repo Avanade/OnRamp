@@ -106,12 +106,33 @@ namespace OnRamp.Test
             Assert.That(Options(typeof(FinalEntityConfig)), Is.EqualTo(new[] { "string", "int", "decimal", "datetime", "guid" }));
             Assert.That(Options(typeof(VirtualOptionsEntityConfig)), Is.EqualTo(new[] { "string", "int", "decimal", "datetime" }));
 
+            using var extendedDocument = JsonDocument.Parse(ReferenceGenerationCases.Schema(typeof(ExtendedEntityConfig)));
+            var extendedType = extendedDocument.RootElement.GetProperty("definitions").GetProperty("Property").GetProperty("properties").GetProperty("type");
+            Assert.That(extendedType.GetProperty("description").GetString(), Is.EqualTo("Extended database type."));
+
             static string[] Options(Type rootType)
             {
                 using var document = JsonDocument.Parse(ReferenceGenerationCases.Schema(rootType));
                 return document.RootElement.GetProperty("definitions").GetProperty("Property").GetProperty("properties")
                     .GetProperty("type").GetProperty("enum").EnumerateArray().Select(x => x.GetString()).ToArray();
             }
+        }
+
+        /// <summary>
+        /// Verifies replacement metadata overrides affect schema descriptions and required properties.
+        /// </summary>
+        [Test]
+        public void GenerateSchemaWithInheritedPropertyMetadataOverrides()
+        {
+            using var optional = JsonDocument.Parse(ReferenceGenerationCases.Schema(typeof(OptionalNameEntityConfig)));
+            var optionalProperty = optional.RootElement.GetProperty("definitions").GetProperty("Property");
+            Assert.That(optionalProperty.GetProperty("properties").GetProperty("name").GetProperty("description").GetString(), Is.EqualTo("An optional property name."));
+            Assert.That(optionalProperty.TryGetProperty("required", out _), Is.False);
+
+            using var required = JsonDocument.Parse(ReferenceGenerationCases.Schema(typeof(RequiredNameEntityConfig)));
+            var requiredProperty = required.RootElement.GetProperty("definitions").GetProperty("Property");
+            Assert.That(requiredProperty.GetProperty("properties").GetProperty("name").GetProperty("description").GetString(), Is.EqualTo("A required property name."));
+            Assert.That(requiredProperty.GetProperty("required").EnumerateArray().Select(x => x.GetString()), Is.EqualTo(new[] { "name" }));
         }
 
         /// <summary>

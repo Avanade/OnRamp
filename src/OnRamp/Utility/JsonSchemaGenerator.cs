@@ -95,7 +95,7 @@ namespace OnRamp.Utility
             jtw.WriteStartObject();
 
             var rqd = new List<string>();
-            var appendedOptions = ConfigPropertyOptions.Resolve(type);
+            var propertyMetadata = ConfigPropertyMetadata.Resolve(type);
 
             foreach (var pi in ReferenceGeneration.GetProperties(type))
             {
@@ -110,6 +110,7 @@ namespace OnRamp.Utility
                 var psa = pi.GetCustomAttribute<CodeGenPropertyAttribute>();
                 var pcsa = pi.GetCustomAttribute<CodeGenPropertyCollectionAttribute>();
                 var pmsa = pi.GetCustomAttribute<CodeGenPropertyMapAttribute>();
+                (psa, pcsa, pmsa) = propertyMetadata.Apply(pi, psa, pcsa, pmsa);
                 var property = ReferenceGeneration.GetProperty(pi, psa, pcsa, pmsa, typeMap);
                 if (psa?.IsMandatory == true || pcsa?.IsMandatory == true || pmsa?.IsMandatory == true)
                     rqd.Add(name);
@@ -134,7 +135,7 @@ namespace OnRamp.Utility
                         jtw.WriteEndArray();
                     }
 
-                    var options = appendedOptions.TryGetValue(pi.Name, out var extendedOptions) ? extendedOptions : psa.Options;
+                    var options = psa.Options;
                     if (options != null)
                     {
                         jtw.WritePropertyName("enum");

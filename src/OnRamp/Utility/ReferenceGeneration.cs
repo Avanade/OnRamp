@@ -74,10 +74,14 @@ namespace OnRamp.Utility
 
                 names.Add(name, type);
                 types.Add(type);
-                _ = ConfigPropertyOptions.Resolve(type);
+                var propertyMetadata = ConfigPropertyMetadata.Resolve(type);
                 foreach (var pi in GetProperties(type).Where(p => p.GetCustomAttribute<JsonPropertyNameAttribute>() != null))
                 {
-                    var property = GetProperty(pi, pi.GetCustomAttribute<CodeGenPropertyAttribute>(), pi.GetCustomAttribute<CodeGenPropertyCollectionAttribute>(), pi.GetCustomAttribute<CodeGenPropertyMapAttribute>(), typeMap);
+                    var scalar = pi.GetCustomAttribute<CodeGenPropertyAttribute>();
+                    var collection = pi.GetCustomAttribute<CodeGenPropertyCollectionAttribute>();
+                    var map = pi.GetCustomAttribute<CodeGenPropertyMapAttribute>();
+                    (scalar, collection, map) = propertyMetadata.Apply(pi, scalar, collection, map);
+                    var property = GetProperty(pi, scalar, collection, map, typeMap);
                     if (property.ChildType != null)
                         Visit(property.ChildType);
                 }

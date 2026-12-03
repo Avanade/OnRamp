@@ -54,7 +54,7 @@ namespace OnRamp.Config
         /// </summary>
         /// <param name="root">The root <see cref="ConfigBase"/>.</param>
         /// <param name="parent">The parent <see cref="ConfigBase"/>.</param>
-        /// <remarks>Prior to <see cref="PrepareAsync(TRoot, TParent)"/> invocation all properties marked up with <see cref="CodeGenPropertyAttribute.IsMandatory"/> and/or <see cref="CodeGenPropertyAttribute.Options"/> will be validated as such.</remarks>
+        /// <remarks>Prior to <see cref="PrepareAsync(TRoot, TParent)"/> invocation all properties marked up with <see cref="CodeGenPropertyAttribute.IsMandatory"/> and/or <see cref="CodeGenPropertyAttribute.Options"/> are validated. Metadata overrides declared with <see cref="CodeGenOverridePropertyAttribute"/> apply to this validation.</remarks>
         public async Task PrepareAsync(TRoot root, TParent parent)
         {
             Root = root;
@@ -68,38 +68,29 @@ namespace OnRamp.Config
         /// </summary>
         private void CheckConfiguration()
         {
-            var appendedOptions = ConfigPropertyOptions.Resolve(GetType());
+            var propertyMetadata = ConfigPropertyMetadata.Resolve(GetType());
             foreach (var pi in GetType().GetProperties())
             {
-                string[]? extendedOptions = null;
-                if (appendedOptions.Count > 0 && (pi.GetMethod ?? pi.SetMethod)?.IsStatic != true && pi.GetIndexParameters().Length == 0)
-                    appendedOptions.TryGetValue(pi.Name, out extendedOptions);
+                var scalar = pi.GetCustomAttribute<CodeGenPropertyAttribute>();
+                var collection = pi.GetCustomAttribute<CodeGenPropertyCollectionAttribute>();
+                var map = pi.GetCustomAttribute<CodeGenPropertyMapAttribute>();
+                (scalar, collection, map) = propertyMetadata.Apply(pi, scalar, collection, map);
 
-                var propertyAttributes = extendedOptions == null
-                    ? pi.GetCustomAttributes(typeof(CodeGenPropertyAttribute), true).OfType<CodeGenPropertyAttribute>()
-                    : [pi.GetCustomAttribute<CodeGenPropertyAttribute>()!];
-
-                foreach (var psa in propertyAttributes)
+                if (scalar != null)
                 {
-                    if (psa.IsMandatory && pi.GetValue(this) == null)
+                    if (scalar.IsMandatory && pi.GetValue(this) == null)
                         throw new CodeGenException(this, pi.Name, "Value is mandatory.");
 
-                    var options = extendedOptions ?? psa.Options;
+                    var options = scalar.Options;
                     if (options != null && options.Length > 0 && pi.GetValue(this) is string val && !options.Contains(val))
                         throw new CodeGenException(this, pi.Name, $"Value '{val}' is invalid; valid values are: {string.Join(", ", options.Select(x => $"'{x}'"))}.");
                 }
 
-                foreach (var pcsa in pi.GetCustomAttributes(typeof(CodeGenPropertyCollectionAttribute), true).OfType<CodeGenPropertyCollectionAttribute>())
-                {
-                    if (pcsa.IsMandatory && pi.GetValue(this) == null)
-                        throw new CodeGenException(this, pi.Name, "Collection is mandatory.");
-                }
+                if (collection?.IsMandatory == true && pi.GetValue(this) == null)
+                    throw new CodeGenException(this, pi.Name, "Collection is mandatory.");
 
-                foreach (var pmsa in pi.GetCustomAttributes(typeof(CodeGenPropertyMapAttribute), true).OfType<CodeGenPropertyMapAttribute>())
-                {
-                    if (pmsa.IsMandatory && pi.GetValue(this) == null)
-                        throw new CodeGenException(this, pi.Name, "Map is mandatory.");
-                }
+                if (map?.IsMandatory == true && pi.GetValue(this) == null)
+                    throw new CodeGenException(this, pi.Name, "Map is mandatory.");
             }
         }
 
@@ -119,9 +110,14 @@ namespace OnRamp.Config
 
             foreach (var entity in coll)
             {
+                var propertyMetadata = ConfigPropertyMetadata.Resolve(entity.GetType());
                 foreach (var pi in entity.GetType().GetProperties())
                 {
-                    if (pi.GetCustomAttributes(typeof(CodeGenPropertyAttribute), true).OfType<CodeGenPropertyAttribute>().Any(x => x.IsUnique) && !dict.ContainsKey(pi))
+                    var scalar = pi.GetCustomAttribute<CodeGenPropertyAttribute>();
+                    var collection = pi.GetCustomAttribute<CodeGenPropertyCollectionAttribute>();
+                    var map = pi.GetCustomAttribute<CodeGenPropertyMapAttribute>();
+                    (scalar, collection, map) = propertyMetadata.Apply(pi, scalar, collection, map);
+                    if (scalar?.IsUnique == true && !dict.ContainsKey(pi))
                         dict.Add(pi, []);
                 }
 
@@ -170,9 +166,14 @@ namespace OnRamp.Config
                 }
 
                 entity.SetMapEntry(propertyName, key);
+                var propertyMetadata = ConfigPropertyMetadata.Resolve(entity.GetType());
                 foreach (var pi in entity.GetType().GetProperties())
                 {
-                    if (pi.GetCustomAttributes(typeof(CodeGenPropertyAttribute), true).OfType<CodeGenPropertyAttribute>().Any(x => x.IsUnique) && !unique.ContainsKey(pi))
+                    var scalar = pi.GetCustomAttribute<CodeGenPropertyAttribute>();
+                    var collection = pi.GetCustomAttribute<CodeGenPropertyCollectionAttribute>();
+                    var mapMetadata = pi.GetCustomAttribute<CodeGenPropertyMapAttribute>();
+                    (scalar, collection, mapMetadata) = propertyMetadata.Apply(pi, scalar, collection, mapMetadata);
+                    if (scalar?.IsUnique == true && !unique.ContainsKey(pi))
                         unique.Add(pi, []);
                 }
 

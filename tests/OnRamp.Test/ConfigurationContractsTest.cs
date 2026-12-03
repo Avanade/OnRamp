@@ -258,6 +258,63 @@ namespace OnRamp.Test
         }
 
         /// <summary>
+        /// Verifies inherited metadata can be disabled and then re-enabled by a further replacement.
+        /// </summary>
+        [Test]
+        public async Task PropertyMetadataOverridesAreAppliedInReplacementOrder()
+        {
+            var optional = new OptionalNameEntityConfig
+            {
+                Name = "Person",
+                Properties = new List<PropertyConfig> { new OptionalNamePropertyConfig() }
+            };
+            await optional.PrepareAsync(optional, optional);
+
+            var required = new RequiredNameEntityConfig
+            {
+                Name = "Person",
+                Properties = new List<PropertyConfig> { new RequiredNamePropertyConfig() }
+            };
+            var ex = Assert.ThrowsAsync<CodeGenException>(asyncCode: () => required.PrepareAsync(required, required));
+            Assert.That(ex.Message, Does.Contain("Value is mandatory."));
+        }
+
+        /// <summary>
+        /// Verifies metadata overrides do not disable unrelated uniqueness validation.
+        /// </summary>
+        [Test]
+        public void PropertyMetadataOverridesPreserveUniqueness()
+        {
+            var root = new OptionalNameEntityConfig
+            {
+                Name = "Person",
+                Properties = new List<PropertyConfig> { new OptionalNamePropertyConfig(), new OptionalNamePropertyConfig() }
+            };
+
+            var ex = Assert.ThrowsAsync<CodeGenException>(asyncCode: () => root.PrepareAsync(root, root));
+            Assert.That(ex.Message, Does.Contain("not unique"));
+        }
+
+        /// <summary>
+        /// Verifies an inherited uniqueness requirement can be explicitly disabled.
+        /// </summary>
+        [Test]
+        public async Task PropertyMetadataOverridesCanDisableUniqueness()
+        {
+            var root = new NonUniqueNameEntityConfig
+            {
+                Name = "Person",
+                Properties = new List<PropertyConfig>
+                {
+                    new NonUniqueNamePropertyConfig { Name = "Same" },
+                    new NonUniqueNamePropertyConfig { Name = "Same" }
+                }
+            };
+
+            await root.PrepareAsync(root, root);
+        }
+
+        /// <summary>
         /// Verifies append declarations reject missing or unrestricted properties.
         /// </summary>
         [TestCase(typeof(MissingOptionsPropertyConfig), "property named 'Missing'")]

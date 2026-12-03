@@ -66,7 +66,7 @@ namespace OnRamp.Utility
             // Get all the properties prior to write.
             var pdlist = new List<MarkdownDocumentationGeneratorPropertyData>();
             var properties = new Dictionary<MarkdownDocumentationGeneratorPropertyData, ReferenceGeneration.Property>();
-            var appendedOptions = ConfigPropertyOptions.Resolve(type);
+            var propertyMetadata = ConfigPropertyMetadata.Resolve(type);
             foreach (var pi in ReferenceGeneration.GetProperties(type))
             {
                 var jpa = pi.GetCustomAttribute<JsonPropertyNameAttribute>();
@@ -81,14 +81,12 @@ namespace OnRamp.Utility
                     Property = pi,
                     Psa = pi.GetCustomAttribute<CodeGenPropertyAttribute>()
                 };
-
-                if (pd.Psa != null && appendedOptions.TryGetValue(pi.Name, out var extendedOptions))
-                    pd.Psa.Options = extendedOptions;
+                pd.Pcsa = pi.GetCustomAttribute<CodeGenPropertyCollectionAttribute>();
+                pd.Pmsa = pi.GetCustomAttribute<CodeGenPropertyMapAttribute>();
+                (pd.Psa, pd.Pcsa, pd.Pmsa) = propertyMetadata.Apply(pi, pd.Psa, pd.Pcsa, pd.Pmsa);
 
                 if (pd.Psa == null)
                 {
-                    pd.Pcsa = pi.GetCustomAttribute<CodeGenPropertyCollectionAttribute>();
-                    pd.Pmsa = pi.GetCustomAttribute<CodeGenPropertyMapAttribute>();
                     pd.Category = pd.Pcsa?.Category ?? pd.Pmsa?.Category
                         ?? throw new InvalidOperationException($"Type '{type.Name}' Property '{pi.Name}' does not have a required property shape attribute.");
                 }

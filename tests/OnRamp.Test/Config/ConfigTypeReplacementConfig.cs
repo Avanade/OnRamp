@@ -33,7 +33,7 @@ namespace OnRamp.Test.Config
     }
 
     // Repeated options exercise deduplication against base and earlier additions.
-    [CodeGenAppendOptions(nameof(PropertyConfig.Type), "datetime", "int")]
+    [CodeGenOverrideProperty(nameof(PropertyConfig.Type), Description = "Extended database type.", AppendOptions = new[] { "datetime", "int" })]
     public class ExtendedPropertyConfig : PropertyConfig
     {
         [JsonPropertyName("sqlName")]
@@ -41,7 +41,7 @@ namespace OnRamp.Test.Config
         public string? SqlName { get; set; }
     }
 
-    [CodeGenAppendOptions(nameof(PropertyConfig.Type), "guid", "datetime")]
+    [CodeGenOverrideProperty(nameof(PropertyConfig.Type), AppendOptions = new[] { "guid", "datetime" })]
     public class FinalPropertyConfig : ExtendedPropertyConfig
     {
         [JsonPropertyName("dbType")]
@@ -69,7 +69,7 @@ namespace OnRamp.Test.Config
     {
     }
 
-    [CodeGenAppendOptions("Missing", "extra")]
+    [CodeGenOverrideProperty("Missing", AppendOptions = new[] { "extra" })]
     public class MissingOptionsPropertyConfig : PropertyConfig
     {
     }
@@ -79,7 +79,7 @@ namespace OnRamp.Test.Config
     {
     }
 
-    [CodeGenAppendOptions(nameof(PropertyConfig.Name), "extra")]
+    [CodeGenOverrideProperty(nameof(PropertyConfig.Name), AppendOptions = new[] { "extra" })]
     public class UnrestrictedOptionsPropertyConfig : PropertyConfig
     {
     }
@@ -96,7 +96,7 @@ namespace OnRamp.Test.Config
         public new virtual string? Type { get => base.Type; set => base.Type = value; }
     }
 
-    [CodeGenAppendOptions(nameof(PropertyConfig.Type), "datetime")]
+    [CodeGenOverrideProperty(nameof(PropertyConfig.Type), AppendOptions = new[] { "datetime" })]
     public class VirtualOverrideOptionsPropertyConfig : VirtualOptionsPropertyConfig
     {
         [JsonPropertyName("type")]
@@ -105,6 +105,36 @@ namespace OnRamp.Test.Config
 
     [CodeGenReplace(typeof(PropertyConfig), typeof(VirtualOverrideOptionsPropertyConfig))]
     public class VirtualOptionsEntityConfig : EntityConfig
+    {
+    }
+
+    [CodeGenOverrideProperty(nameof(PropertyConfig.Name), IsMandatory = CodeGenBooleanOverride.Disabled, Description = "An optional property name.")]
+    public class OptionalNamePropertyConfig : PropertyConfig
+    {
+    }
+
+    [CodeGenReplace(typeof(PropertyConfig), typeof(OptionalNamePropertyConfig))]
+    public class OptionalNameEntityConfig : EntityConfig
+    {
+    }
+
+    [CodeGenOverrideProperty(nameof(PropertyConfig.Name), IsMandatory = CodeGenBooleanOverride.Enabled, Description = "A required property name.")]
+    public class RequiredNamePropertyConfig : OptionalNamePropertyConfig
+    {
+    }
+
+    [CodeGenReplace(typeof(OptionalNamePropertyConfig), typeof(RequiredNamePropertyConfig))]
+    public class RequiredNameEntityConfig : OptionalNameEntityConfig
+    {
+    }
+
+    [CodeGenOverrideProperty(nameof(PropertyConfig.Name), IsUnique = CodeGenBooleanOverride.Disabled)]
+    public class NonUniqueNamePropertyConfig : OptionalNamePropertyConfig
+    {
+    }
+
+    [CodeGenReplace(typeof(OptionalNamePropertyConfig), typeof(NonUniqueNamePropertyConfig))]
+    public class NonUniqueNameEntityConfig : OptionalNameEntityConfig
     {
     }
 }
