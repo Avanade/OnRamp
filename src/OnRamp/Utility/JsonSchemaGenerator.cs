@@ -28,9 +28,10 @@ namespace OnRamp.Utility
             if (path == null)
                 throw new ArgumentNullException(nameof(path));
 
-            var types = ReferenceGeneration.FindTypes(typeof(T));
+            var typeMap = ConfigTypeMap.Create(typeof(T));
+            var types = ReferenceGeneration.FindTypes(typeof(T), typeMap);
             using var fs = File.Create(path);
-            Generate<T>(fs, title, types);
+            Generate<T>(fs, title, types, typeMap);
         }
 
         /// <summary>
@@ -41,10 +42,11 @@ namespace OnRamp.Utility
         /// <param name="title">The title override.</param>
         public static void Generate<T>(Stream stream, string? title = null) where T : ConfigBase, IRootConfig
         {
-            Generate<T>(stream, title, ReferenceGeneration.FindTypes(typeof(T)));
+            var typeMap = ConfigTypeMap.Create(typeof(T));
+            Generate<T>(stream, title, ReferenceGeneration.FindTypes(typeof(T), typeMap), typeMap);
         }
 
-        private static void Generate<T>(Stream stream, string? title, List<Type> types) where T : ConfigBase, IRootConfig
+        private static void Generate<T>(Stream stream, string? title, List<Type> types, ConfigTypeMap typeMap) where T : ConfigBase, IRootConfig
         {
             var type = typeof(T);
             using var jtw = new Utf8JsonWriter(stream ?? throw new ArgumentNullException(nameof(stream)), new JsonWriterOptions { Indented = true });
@@ -57,7 +59,7 @@ namespace OnRamp.Utility
             jtw.WritePropertyName("definitions");
 
             jtw.WriteStartObject();
-            types.ForEach(t => WriteDefinition(t, jtw));
+            types.ForEach(t => WriteDefinition(t, jtw, typeMap));
             jtw.WriteEndObject();
 
             jtw.WritePropertyName("allOf");
@@ -74,7 +76,7 @@ namespace OnRamp.Utility
         /// <summary>
         /// Writes the object definition.
         /// </summary>
-        private static void WriteDefinition(Type type, Utf8JsonWriter jtw)
+        private static void WriteDefinition(Type type, Utf8JsonWriter jtw, ConfigTypeMap typeMap)
         {
             var csa = ReferenceGeneration.GetClass(type);
             jtw.WritePropertyName(csa.Name);
@@ -93,8 +95,9 @@ namespace OnRamp.Utility
             jtw.WriteStartObject();
 
             var rqd = new List<string>();
+            var appendedOptions = ConfigPropertyOptions.Resolve(type);
 
-            foreach (var pi in type.GetProperties())
+            foreach (var pi in ReferenceGeneration.GetProperties(type))
             {
                 var jpa = pi.GetCustomAttribute<JsonPropertyNameAttribute>();
                 if (jpa == null)
@@ -107,7 +110,7 @@ namespace OnRamp.Utility
                 var psa = pi.GetCustomAttribute<CodeGenPropertyAttribute>();
                 var pcsa = pi.GetCustomAttribute<CodeGenPropertyCollectionAttribute>();
                 var pmsa = pi.GetCustomAttribute<CodeGenPropertyMapAttribute>();
-                var property = ReferenceGeneration.GetProperty(pi, psa, pcsa, pmsa);
+                var property = ReferenceGeneration.GetProperty(pi, psa, pcsa, pmsa, typeMap);
                 if (psa?.IsMandatory == true || pcsa?.IsMandatory == true || pmsa?.IsMandatory == true)
                     rqd.Add(name);
 
@@ -131,12 +134,13 @@ namespace OnRamp.Utility
                         jtw.WriteEndArray();
                     }
 
-                    if (psa.Options != null)
+                    var options = appendedOptions.TryGetValue(pi.Name, out var extendedOptions) ? extendedOptions : psa.Options;
+                    if (options != null)
                     {
                         jtw.WritePropertyName("enum");
                         jtw.WriteStartArray();
 
-                        foreach (var opt in psa.Options)
+                        foreach (var opt in options)
                             jtw.WriteStringValue(opt);
 
                         jtw.WriteEndArray();

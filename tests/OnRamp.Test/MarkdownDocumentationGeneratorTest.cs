@@ -64,6 +64,7 @@ namespace OnRamp.Test
                                 p.Psa.Title = "Customized source.";
                                 p.Psa.Description = "Customized details.";
                             }
+
                             if (p.Type == typeof(ValidationReferenceConfig) && p.Name == "min")
                                 p.Psa.JsonTypes = new[] { OnRamp.Config.CodeGenJsonType.Number };
                         },
@@ -98,6 +99,60 @@ namespace OnRamp.Test
                         Assert.That(output, Is.EquivalentTo(first));
                     first = output;
                 }
+            });
+        }
+
+        /// <summary>
+        /// Verifies Markdown traversal documents properties introduced by a chained replacement.
+        /// </summary>
+        [Test]
+        public void GenerateMarkdownForChainedReplacement()
+        {
+            InTemporaryDirectory(directory =>
+            {
+                MarkdownDocumentationGenerator.Generate<FinalEntityConfig>(directory: directory);
+                var propertyPage = File.ReadAllText(Path.Combine(directory, "Property.md"));
+                Assert.That(propertyPage, Does.Contain("`sqlName` | The database column name."));
+                Assert.That(propertyPage, Does.Contain("**`dbType`** | The database type. [Mandatory]"));
+            });
+        }
+
+        /// <summary>
+        /// Verifies appended options are included in Markdown and exposed to the property callback.
+        /// </summary>
+        [Test]
+        public void GenerateMarkdownWithAppendedOptions()
+        {
+            InTemporaryDirectory(directory =>
+            {
+                string[] options = null;
+                MarkdownDocumentationGenerator.Generate<FinalEntityConfig>(directory: directory, propertyData: property =>
+                {
+                    if (property.Type == typeof(FinalPropertyConfig) && property.Name == "type")
+                        options = property.Psa.Options;
+                });
+
+                Assert.That(options, Is.EqualTo(new[] { "string", "int", "decimal", "datetime", "guid" }));
+                Assert.That(File.ReadAllText(Path.Combine(directory, "Property.md")),
+                    Does.Contain("Valid options are: `string`, `int`, `decimal`, `datetime`, `guid`."));
+            });
+        }
+
+        /// <summary>
+        /// Verifies invalid append declarations fail reference generation before writing files.
+        /// </summary>
+        [TestCase(typeof(MissingOptionsEntityConfig), "property named 'Missing'")]
+        [TestCase(typeof(UnrestrictedOptionsEntityConfig), "non-empty CodeGenPropertyAttribute.Options")]
+        public void InvalidOptionExtensionsFailReferenceGeneration(Type type, string message)
+        {
+            var schemaError = Assert.Throws<InvalidOperationException>((System.Action)(() => ReferenceGenerationCases.Schema(type)));
+            Assert.That(schemaError.Message, Does.Contain(message));
+
+            InTemporaryDirectory(directory =>
+            {
+                var markdownError = Assert.Throws<InvalidOperationException>((System.Action)(() => ReferenceGenerationCases.Markdown(type, directory)));
+                Assert.That(markdownError.Message, Does.Contain(message));
+                Assert.That(Directory.GetFiles(directory), Is.Empty);
             });
         }
 

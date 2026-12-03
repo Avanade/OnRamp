@@ -181,6 +181,128 @@ namespace OnRamp.Test
         }
 
         /// <summary>
+        /// Verifies chained root-declared replacements are used during deserialization and preparation.
+        /// </summary>
+        [Test]
+        public async Task RootReplacementsResolveChainsAndPrepareDerivedProperties()
+        {
+            const string json = "{\"name\":\"Person\",\"properties\":[{\"name\":\"Id\",\"sqlName\":\"id\",\"dbType\":\"int\"}],\"primary\":{\"name\":\"Primary\",\"type\":\"datetime\",\"sqlName\":\"primary\",\"dbType\":\"int\"},\"propertyMap\":{\"Lookup\":{\"name\":\"Lookup\",\"type\":\"guid\",\"sqlName\":\"lookup\",\"dbType\":\"string\"}}}";
+            var root = (FinalEntityConfig)JsonSerializer.Deserialize(json, typeof(FinalEntityConfig), OnRamp.Utility.JsonSerializer.CreateOptions(typeof(FinalEntityConfig)))!;
+
+            Assert.That(root.Properties, Has.Count.EqualTo(1));
+            Assert.That(root.Properties[0], Is.TypeOf<FinalPropertyConfig>());
+            var property = (FinalPropertyConfig)root.Properties[0];
+            Assert.That(property.SqlName, Is.EqualTo("id"));
+            Assert.That(property.DbType, Is.EqualTo("int"));
+            Assert.That(property.ExtraProperties, Is.Null);
+            Assert.That(root.Primary, Is.TypeOf<FinalPropertyConfig>());
+            Assert.That(root.PropertyMap["Lookup"], Is.TypeOf<FinalPropertyConfig>());
+
+            await root.PrepareAsync(root, root);
+            Assert.That(property.Root, Is.SameAs(root));
+            Assert.That(property.Type, Is.EqualTo("string"));
+            Assert.That(root.Primary.Type, Is.EqualTo("datetime"));
+            Assert.That(root.PropertyMap["Lookup"].Type, Is.EqualTo("guid"));
+            Assert.That(root.PropertyMap["Lookup"].Parent, Is.SameAs(root));
+
+            var serialized = System.Text.Json.JsonSerializer.Serialize(root, typeof(FinalEntityConfig), OnRamp.Utility.JsonSerializer.CreateOptions(typeof(FinalEntityConfig)));
+            Assert.That(serialized, Does.Contain("\"sqlName\":\"id\"").And.Contain("\"dbType\":\"int\""));
+        }
+
+        /// <summary>
+        /// Verifies appended options follow replacement inheritance without changing the base configuration.
+        /// </summary>
+        [TestCase(typeof(EntityConfig), "string", true)]
+        [TestCase(typeof(EntityConfig), "datetime", false)]
+        [TestCase(typeof(ExtendedEntityConfig), "datetime", true)]
+        [TestCase(typeof(ExtendedEntityConfig), "guid", false)]
+        [TestCase(typeof(FinalEntityConfig), "string", true)]
+        [TestCase(typeof(FinalEntityConfig), "datetime", true)]
+        [TestCase(typeof(FinalEntityConfig), "guid", true)]
+        [TestCase(typeof(FinalEntityConfig), "GUID", false)]
+        [TestCase(typeof(FinalEntityConfig), "unknown", false)]
+        public async Task AppendedOptionsFollowReplacementInheritance(Type rootType, string value, bool valid)
+        {
+            var json = $"{{\"name\":\"Person\",\"properties\":[{{\"name\":\"Id\",\"type\":\"{value}\",\"dbType\":\"int\"}}]}}";
+            var root = (EntityConfig)JsonSerializer.Deserialize(json, rootType, OnRamp.Utility.JsonSerializer.CreateOptions(rootType));
+
+            if (valid)
+            {
+                await root.PrepareAsync(root, root);
+                Assert.That(root.Properties[0].Type, Is.EqualTo(value));
+            }
+            else
+            {
+                var ex = Assert.ThrowsAsync<CodeGenException>(asyncCode: () => root.PrepareAsync(root, root));
+                Assert.That(ex.Message, Does.Contain($"Value '{value}' is invalid"));
+                if (rootType == typeof(FinalEntityConfig))
+                    Assert.That(ex.Message, Does.Contain("'string', 'int', 'decimal', 'datetime', 'guid'"));
+            }
+        }
+
+        /// <summary>
+        /// Verifies appended options retain property metadata inherited by a virtual override.
+        /// </summary>
+        [Test]
+        public async Task AppendedOptionsRespectVirtualPropertyMetadata()
+        {
+            const string json = "{\"name\":\"Person\",\"properties\":[{\"name\":\"Id\",\"type\":\"datetime\"}]}";
+            var root = JsonSerializer.Deserialize<VirtualOptionsEntityConfig>(json, OnRamp.Utility.JsonSerializer.CreateOptions(typeof(VirtualOptionsEntityConfig)));
+
+            await root.PrepareAsync(root, root);
+            Assert.That(root.Properties[0].Type, Is.EqualTo("datetime"));
+
+            root.Properties[0].Type = "invalid";
+            var ex = Assert.ThrowsAsync<CodeGenException>(asyncCode: () => root.PrepareAsync(root, root));
+            Assert.That(ex.Message, Does.Contain("'string', 'int', 'decimal', 'datetime'"));
+        }
+
+        /// <summary>
+        /// Verifies append declarations reject missing or unrestricted properties.
+        /// </summary>
+        [TestCase(typeof(MissingOptionsPropertyConfig), "property named 'Missing'")]
+        [TestCase(typeof(UnrestrictedOptionsPropertyConfig), "non-empty CodeGenPropertyAttribute.Options")]
+        public void InvalidOptionExtensionsFailDuringPreparation(Type propertyType, string message)
+        {
+            var root = new EntityConfig { Name = "Person" };
+            var property = (PropertyConfig)Activator.CreateInstance(propertyType);
+            property.Name = "Id";
+
+            var ex = Assert.ThrowsAsync<InvalidOperationException>(asyncCode: () => property.PrepareAsync(root, root));
+            Assert.That(ex.Message, Does.Contain(message));
+        }
+
+        /// <summary>
+        /// Verifies conflicting sibling replacements are rejected before use.
+        /// </summary>
+        [Test]
+        public void ReplacementMapRejectsSiblingCandidates()
+        {
+            var ex = Assert.Throws<InvalidOperationException>((System.Action)(() => OnRamp.Utility.JsonSerializer.CreateOptions(typeof(ConflictingEntityConfig))));
+            Assert.That(ex.Message, Does.Contain("conflicting replacement types"));
+        }
+
+        /// <summary>
+        /// Verifies unique properties declared on replacements are enforced across a collection.
+        /// </summary>
+        [Test]
+        public void DerivedUniquePropertiesAreValidated()
+        {
+            var root = new FinalEntityConfig
+            {
+                Name = "Person",
+                Properties = new List<PropertyConfig>
+                {
+                    new FinalPropertyConfig { Name = "Id", SqlName = "id", DbType = "int" },
+                    new FinalPropertyConfig { Name = "Code", SqlName = "id", DbType = "string" }
+                }
+            };
+
+            var ex = Assert.ThrowsAsync<CodeGenException>(asyncCode: () => root.PrepareAsync(root, root));
+            Assert.That(ex.Message, Does.Contain("SqlName").And.Contain("not unique"));
+        }
+
+        /// <summary>
         /// Verifies custom and runtime parameter conversions fail visibly for invalid input.
         /// </summary>
         [Test]

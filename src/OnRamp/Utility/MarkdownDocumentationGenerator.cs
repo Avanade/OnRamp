@@ -29,9 +29,10 @@ namespace OnRamp.Utility
         /// <param name="fileCreation">The action invoked once per generated page to optionally perform other work, such as logging, on file create.</param>
         public static void Generate<T>(Func<Type, CodeGenClassAttribute, string>? createFileName = null, string? directory = null, bool includeExample = true, bool addBreaksBetweenSections = false, string? tableTitleTextSplitHtml = "<br/>&dagger; ", Action<MarkdownDocumentationGeneratorPropertyData>? propertyData = null, Action<string>? fileCreation = null) where T : ConfigBase, IRootConfig
         {
-            ReferenceGeneration.FindTypes(typeof(T));
+            var typeMap = ConfigTypeMap.Create(typeof(T));
+            ReferenceGeneration.FindTypes(typeof(T), typeMap);
             var fileNames = new Dictionary<Type, string>();
-            WriteObject(typeof(T), GetFileName, directory ?? Environment.CurrentDirectory, includeExample, addBreaksBetweenSections, tableTitleTextSplitHtml, propertyData, fileCreation, new HashSet<Type>());
+            WriteObject(typeof(T), typeMap, GetFileName, directory ?? Environment.CurrentDirectory, includeExample, addBreaksBetweenSections, tableTitleTextSplitHtml, propertyData, fileCreation, new HashSet<Type>());
 
             string GetFileName(Type type, CodeGenClassAttribute csa)
             {
@@ -51,7 +52,7 @@ namespace OnRamp.Utility
         /// <summary>
         /// Writes the markdown for the object.
         /// </summary>
-        private static void WriteObject(Type type, Func<Type, CodeGenClassAttribute, string> createFileName, string directory, bool includeExample, bool addBreaksBetweenSections, string? tableTitleTextSplitHtml, Action<MarkdownDocumentationGeneratorPropertyData>? propertyData, Action<string>? fileCreation, HashSet<Type> visited)
+        private static void WriteObject(Type type, ConfigTypeMap typeMap, Func<Type, CodeGenClassAttribute, string> createFileName, string directory, bool includeExample, bool addBreaksBetweenSections, string? tableTitleTextSplitHtml, Action<MarkdownDocumentationGeneratorPropertyData>? propertyData, Action<string>? fileCreation, HashSet<Type> visited)
         {
             if (!visited.Add(type))
                 return;
@@ -65,7 +66,8 @@ namespace OnRamp.Utility
             // Get all the properties prior to write.
             var pdlist = new List<MarkdownDocumentationGeneratorPropertyData>();
             var properties = new Dictionary<MarkdownDocumentationGeneratorPropertyData, ReferenceGeneration.Property>();
-            foreach (var pi in type.GetProperties())
+            var appendedOptions = ConfigPropertyOptions.Resolve(type);
+            foreach (var pi in ReferenceGeneration.GetProperties(type))
             {
                 var jpa = pi.GetCustomAttribute<JsonPropertyNameAttribute>();
                 if (jpa == null)
@@ -80,6 +82,9 @@ namespace OnRamp.Utility
                     Psa = pi.GetCustomAttribute<CodeGenPropertyAttribute>()
                 };
 
+                if (pd.Psa != null && appendedOptions.TryGetValue(pi.Name, out var extendedOptions))
+                    pd.Psa.Options = extendedOptions;
+
                 if (pd.Psa == null)
                 {
                     pd.Pcsa = pi.GetCustomAttribute<CodeGenPropertyCollectionAttribute>();
@@ -93,7 +98,7 @@ namespace OnRamp.Utility
                 propertyData?.Invoke(pd);
 
                 pdlist.Add(pd);
-                properties.Add(pd, ReferenceGeneration.GetProperty(pd.Property!, pd.Psa, pd.Pcsa, pd.Pmsa));
+                properties.Add(pd, ReferenceGeneration.GetProperty(pd.Property!, pd.Psa, pd.Pcsa, pd.Pmsa, typeMap));
             }
 
             var title = csa.Title;
@@ -229,7 +234,7 @@ namespace OnRamp.Utility
             {
                 var childType = properties[p].ChildType;
                 if (childType != null)
-                    WriteObject(childType, createFileName, directory, includeExample, addBreaksBetweenSections, tableTitleTextSplitHtml, propertyData, fileCreation, visited);
+                    WriteObject(childType, typeMap, createFileName, directory, includeExample, addBreaksBetweenSections, tableTitleTextSplitHtml, propertyData, fileCreation, visited);
             }
         }
 

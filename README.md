@@ -77,6 +77,29 @@ Attribute | Description
 [`CodeGenPropertyCollectionAttribute`](./src/OnRamp/Config/CodeGenPropertyCollectionAttribute.cs) | Defines validation (`IsMandatory`) and documentation for a collection property.
 [`CodeGenPropertyMapAttribute`](./src/OnRamp/Config/CodeGenPropertyMapAttribute.cs) | Defines mandatory and documentation metadata for a string-keyed map of configuration objects.
 [`CodeGenJsonType`](./src/OnRamp/Config/CodeGenJsonType.cs) | Defines explicit non-null scalar types for generated references through `CodeGenPropertyAttribute.JsonTypes` or `CodeGenPropertyCollectionAttribute.ItemJsonTypes`; does not change runtime validation.
+[`CodeGenReplaceAttribute`](./src/OnRamp/Config/CodeGenReplaceAttribute.cs) | Declares a derived configuration type to use in place of another configuration type throughout a root configuration graph.
+[`CodeGenAppendOptionsAttribute`](./src/OnRamp/Config/CodeGenAppendOptionsAttribute.cs) | Appends valid values to an existing string property's options for a configuration type and its descendants.
+
+To add typed JSON properties to an existing nested configuration type without redeclaring the entire hierarchy, derive a replacement type and declare it on a derived root:
+
+```csharp
+[CodeGenAppendOptions(nameof(PropertyConfig.Type), "datetime")]
+public class ExtendedPropertyConfig : PropertyConfig
+{
+    [JsonPropertyName("columnName")]
+    [CodeGenProperty("Key", Title = "The database column name.")]
+    public string? ColumnName { get; set; }
+}
+
+[CodeGenReplace(typeof(PropertyConfig), typeof(ExtendedPropertyConfig))]
+public class ExtendedEntityConfig : EntityConfig
+{
+}
+```
+
+The replacement applies wherever `PropertyConfig` is referenced directly, in a collection, or in a map. Replacement declarations are gathered from the root type's class hierarchy; chained replacements resolve to the final derived type, and ambiguous sibling replacements are rejected. The root itself is selected by `configType` and cannot be replaced. `CodeGenerator` applies the mapping during deserialization, while `JsonSchemaGenerator.Generate<ExtendedEntityConfig>()` and `MarkdownDocumentationGenerator.Generate<ExtendedEntityConfig>()` use the same mapping for references. For direct deserialization, pass `OnRamp.Utility.JsonSerializer.CreateOptions(typeof(ExtendedEntityConfig))` as the `System.Text.Json` options.
+
+`CodeGenAppendOptions` extends an existing property's options without redeclaring it. The original options come first, followed by additions from base to derived types; duplicate additions are ignored using case-sensitive comparison. Validation, schema, and Markdown use the resulting list. The named CLR property must be a public, readable instance string property with a non-empty `CodeGenPropertyAttribute.Options` list; unrestricted or missing properties cannot be appended to. Existing generators may still need logic to handle a new value.
 
 For a map of configuration objects, annotate the property and prepare it from `PrepareAsync`:
 
@@ -271,7 +294,7 @@ The following are the root [`CodeGenScript`](./src/OnRamp/Scripts/CodeGenScript.
 Property | Description
 -|-
 `configType` | The expected .NET [Configuration](#Configuration) root node `Type` name (as used by [`Type.GetType`](https://docs.microsoft.com/en-us/dotnet/api/system.type.gettype#System_Type_GetType_System_String_)). This ensures that the code generator will only be executed with the specified configuration source.
-`inherits` | A script file can inherit the script configuration from one or more parent script files specified by a script name array. This is intended to simplify/standardize the addition of additional artefact generation without the need to repeat.
+`inherits` | A script file can inherit the script configuration from one or more parent script files specified by a script name array. An inherited script may target the same configuration root or a base type of the inheriting script's root; this allows a derived configuration project to reuse generators authored for its base configuration. A script targeting a derived type cannot be inherited by a base-root script.
 `editorType` | The .NET `Type` name (as used by [`Type.GetType`](https://docs.microsoft.com/en-us/dotnet/api/system.type.gettype#System_Type_GetType_System_String_)) that provides an opportunity to modify the loaded configuration. The `Type` must implement [`IConfigEditor`](./src/OnRamp/Config/IConfigEditor.cs). This enables runtime changes to configuration where access to the underlying source code for the configuration is unavailable; see [Personalization](#Personalization).
 `generators` | A collection of none of more scripted generators.
 
@@ -404,7 +427,7 @@ For an example of advanced usage, see [`Beef.CodeGen.Core`](https://github.com/A
 
 To enable consumers of a code-generator to personalize, and/or override, the published code-generation behaviour the [Scripts](#Scripts) and [Templates](#Templates) can be overridden. This will avoid the need for a consumer to clone the solution and update unless absolutely neccessary. This is achieved by passing in `Assembly` references which contain embedded resources of the same name; the underlying [`CodeGenerator`](./src/OnRamp/CodeGenerator.cs) will use these and fall back to the original version where not overridden.
 
-There is _no_ means to extend the underlying configuration .NET types directly. However, as all the configuration types inherit from [`ConfigBase`](./src/OnRamp/Config/ConfigBase.cs) the `ExtraProperties` hash table is populated with any additional configurations during the deserialization process. These values can then be referenced direcly within the Templates as required. To perform further changes to the configuration at runtime an [`IConfigEditor`](./src/OnRamp/Config/IConfigEditor.cs) can be added and then referenced from within the corresponding `Scripts` file; it will then be invoked during code generation enabling further changes to occur. The `ConfigBase.CustomProperties` hash table is further provided to enable custom properties to be set and referenced in a consistent manner.
+Configuration .NET types can be extended in code by deriving replacement types and declaring them with [`CodeGenReplaceAttribute`](./src/OnRamp/Config/CodeGenReplaceAttribute.cs); [`CodeGenAppendOptionsAttribute`](./src/OnRamp/Config/CodeGenAppendOptionsAttribute.cs) can extend an existing property's allowed values. For untyped additions, [`ConfigBase.ExtraProperties`](./src/OnRamp/Config/ConfigBase.cs) captures additional input properties for use by templates. An [`IConfigEditor`](./src/OnRamp/Config/IConfigEditor.cs) can also modify configuration at runtime, while `ConfigBase.CustomProperties` provides a consistent place to set and reference custom values.
 
 <br/>
 

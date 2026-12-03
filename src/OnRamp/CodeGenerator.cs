@@ -84,8 +84,8 @@ namespace OnRamp
 
                 // Recursively inherit (include/merge) additional scripts files.
                 var inherited = new List<CodeGenScriptItem>();
-                if (rootScript.GetConfigType() != scripts.GetConfigType())
-                    throw new CodeGenException(scripts, nameof(CodeGenScript.ConfigType), $"Inherited ConfigType '{scripts.ConfigType}' must be the same as root ConfigType '{rootScript.ConfigType}'.");
+                if (!scripts.GetConfigType().IsAssignableFrom(rootScript.GetConfigType()))
+                    throw new CodeGenException(scripts, nameof(CodeGenScript.ConfigType), $"Inherited ConfigType '{scripts.ConfigType}' must be assignable from root ConfigType '{rootScript.ConfigType}'.");
 
                 if (scripts.Inherits != null)
                 {
@@ -188,7 +188,7 @@ namespace OnRamp
                 // Deserialize the JsonNode in to the configured (script) type.
                 try
                 {
-                    config = (ConfigBase?)jsonNode.Deserialize(Scripts.GetConfigType(), OnRamp.Utility.JsonSerializer.Options);
+                    config = (ConfigBase?)jsonNode.Deserialize(Scripts.GetConfigType(), OnRamp.Utility.JsonSerializer.CreateOptions(Scripts.GetConfigType()));
                 }
                 catch (CodeGenException) { throw; }
                 catch (Exception ex) { throw new CodeGenException(ex.Message); }

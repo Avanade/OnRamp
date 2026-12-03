@@ -55,7 +55,7 @@ namespace OnRamp.Utility
         /// <summary>
         /// Discovers configuration types in stable order and validates their metadata and unique names.
         /// </summary>
-        internal static List<Type> FindTypes(Type root)
+        internal static List<Type> FindTypes(Type root, ConfigTypeMap typeMap)
         {
             var types = new List<Type>();
             var visited = new HashSet<Type>();
@@ -74,9 +74,10 @@ namespace OnRamp.Utility
 
                 names.Add(name, type);
                 types.Add(type);
-                foreach (var pi in type.GetProperties().Where(p => p.GetCustomAttribute<JsonPropertyNameAttribute>() != null))
+                _ = ConfigPropertyOptions.Resolve(type);
+                foreach (var pi in GetProperties(type).Where(p => p.GetCustomAttribute<JsonPropertyNameAttribute>() != null))
                 {
-                    var property = GetProperty(pi, pi.GetCustomAttribute<CodeGenPropertyAttribute>(), pi.GetCustomAttribute<CodeGenPropertyCollectionAttribute>(), pi.GetCustomAttribute<CodeGenPropertyMapAttribute>());
+                    var property = GetProperty(pi, pi.GetCustomAttribute<CodeGenPropertyAttribute>(), pi.GetCustomAttribute<CodeGenPropertyCollectionAttribute>(), pi.GetCustomAttribute<CodeGenPropertyMapAttribute>(), typeMap);
                     if (property.ChildType != null)
                         Visit(property.ChildType);
                 }
@@ -90,13 +91,39 @@ namespace OnRamp.Utility
             type.GetCustomAttribute<CodeGenClassAttribute>() ?? throw new InvalidOperationException($"Type '{type.FullName}' does not have required CodeGenClassAttribute metadata.");
 
         /// <summary>
+        /// Gets public instance properties in base-to-derived declaration order.
+        /// </summary>
+        internal static List<PropertyInfo> GetProperties(Type type)
+        {
+            var hierarchy = new Stack<Type>();
+            for (Type? current = type; current != null && current != typeof(object); current = current.BaseType)
+                hierarchy.Push(current);
+
+            var properties = new List<PropertyInfo>();
+            while (hierarchy.Count > 0)
+            {
+                foreach (var property in hierarchy.Pop().GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly))
+                {
+                    var existing = properties.FindIndex(x => x.Name == property.Name);
+                    if (existing < 0)
+                        properties.Add(property);
+                    else
+                        properties[existing] = property;
+                }
+            }
+
+            return properties;
+        }
+
+        /// <summary>
         /// Validates and interprets property metadata, including scalar declarations and serialized defaults.
         /// </summary>
-        internal static Property GetProperty(PropertyInfo pi, CodeGenPropertyAttribute? scalar, CodeGenPropertyCollectionAttribute? collection, CodeGenPropertyMapAttribute? map = null)
+        internal static Property GetProperty(PropertyInfo pi, CodeGenPropertyAttribute? scalar, CodeGenPropertyCollectionAttribute? collection, CodeGenPropertyMapAttribute? map = null, ConfigTypeMap? typeMap = null)
         {
             var shapeCount = (scalar == null ? 0 : 1) + (collection == null ? 0 : 1) + (map == null ? 0 : 1);
             if (shapeCount == 0)
                 throw Error(pi, "does not have a required CodeGenPropertyAttribute, CodeGenPropertyCollectionAttribute, or CodeGenPropertyMapAttribute.");
+            
             if (shapeCount > 1)
                 throw Error(pi, "has conflicting property shape attributes; specify exactly one of CodeGenPropertyAttribute, CodeGenPropertyCollectionAttribute, or CodeGenPropertyMapAttribute.");
 
@@ -107,6 +134,7 @@ namespace OnRamp.Utility
                 Shape.Sequence => GetItemType(pi),
                 _ => pi.PropertyType
             };
+
             var property = new Property { Shape = shape };
 
             if (shape == Shape.Map)
@@ -114,7 +142,7 @@ namespace OnRamp.Utility
                 if (!typeof(ConfigBase).IsAssignableFrom(type))
                     throw Error(pi, $"has unsupported map value type '{type.Name}'; map values must derive from ConfigBase.");
 
-                property.ChildType = type;
+                property.ChildType = typeMap?.Resolve(type) ?? type;
             }
             else
             {
@@ -124,7 +152,7 @@ namespace OnRamp.Utility
                     if (declared != null)
                         throw Error(pi, "cannot declare scalar JSON types for configuration objects or items.");
 
-                    property.ChildType = type;
+                    property.ChildType = typeMap?.Resolve(type) ?? type;
                 }
                 else if (declared != null)
                     property.JsonTypes = GetDeclaredTypes(pi, type, declared);
@@ -202,6 +230,7 @@ namespace OnRamp.Utility
                     || (type == typeof(bool) && value == CodeGenJsonType.Boolean)
                     || (IsIntegral(type) && value is CodeGenJsonType.Integer or CodeGenJsonType.Number)
                     || ((type == typeof(decimal) || type == typeof(float) || type == typeof(double)) && value == CodeGenJsonType.Number);
+                
                 if (!compatible)
                     throw Error(pi, $"declares JSON scalar type '{value}' incompatible with CLR type '{type.Name}'.");
             }

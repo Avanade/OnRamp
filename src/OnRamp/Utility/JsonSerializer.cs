@@ -25,6 +25,18 @@ namespace OnRamp.Utility
         };
 
         /// <summary>
+        /// Creates serializer options that apply the replacements declared by the specified root configuration type.
+        /// </summary>
+        /// <param name="rootConfigType">The root configuration type.</param>
+        /// <returns>The configured serializer options.</returns>
+        public static JsonSerializerOptions CreateOptions(Type rootConfigType)
+        {
+            var options = new JsonSerializerOptions(Options);
+            options.Converters.Insert(0, new ConfigTypeMapConverterFactory(ConfigTypeMap.Create(rootConfigType)));
+            return options;
+        }
+
+        /// <summary>
         /// Support opt-in properties only (explicit <see cref="JsonPropertyNameAttribute"/>) where the class is marked with <see cref="CodeGenClassAttribute"/>; otherwise, all properties are included as per default behavior.
         /// </summary>
         public class OptInJsonTypeInfoResolver : DefaultJsonTypeInfoResolver
@@ -46,6 +58,45 @@ namespace OnRamp.Utility
                 }
 
                 return jti;
+            }
+        }
+
+        private sealed class ConfigTypeMapConverterFactory(ConfigTypeMap typeMap) : JsonConverterFactory
+        {
+            public override bool CanConvert(Type typeToConvert) =>
+                typeof(ConfigBase).IsAssignableFrom(typeToConvert) && typeMap.HasReplacement(typeToConvert);
+
+            public override JsonConverter CreateConverter(Type typeToConvert, JsonSerializerOptions options) =>
+                (JsonConverter)(Activator.CreateInstance(typeof(ConfigTypeMapConverter<>).MakeGenericType(typeToConvert), typeMap)
+                    ?? throw new InvalidOperationException($"Unable to create a converter for '{typeToConvert.FullName}'."));
+        }
+
+        private sealed class ConfigTypeMapConverter<TConfig>(ConfigTypeMap typeMap) : JsonConverter<TConfig> where TConfig : ConfigBase
+        {
+            public override TConfig? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+                (TConfig?)System.Text.Json.JsonSerializer.Deserialize(ref reader, typeMap.Resolve(typeof(TConfig)), options);
+
+            public override void Write(Utf8JsonWriter writer, TConfig value, JsonSerializerOptions options)
+            {
+                if (value == null)
+                {
+                    writer.WriteNullValue();
+                    return;
+                }
+
+                if (value.GetType() != typeof(TConfig))
+                {
+                    System.Text.Json.JsonSerializer.Serialize(writer, value, value.GetType(), options);
+                    return;
+                }
+
+                var unmodified = new JsonSerializerOptions(options);
+                for (var i = unmodified.Converters.Count - 1; i >= 0; i--)
+                {
+                    if (unmodified.Converters[i] is ConfigTypeMapConverterFactory)
+                        unmodified.Converters.RemoveAt(i);
+                }
+                System.Text.Json.JsonSerializer.Serialize(writer, value, value.GetType(), unmodified);
             }
         }
 

@@ -1,5 +1,6 @@
 using NUnit.Framework;
 using NUnit.Framework.Legacy;
+using OnRamp.Utility;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
@@ -100,7 +101,38 @@ namespace OnRamp.Test
         public void B110_Generator_DiffConfigType()
         {
             var ex = Assert.ThrowsAsync<CodeGenException>(asyncCode: () => CodeGenerator.CreateAsync(new CodeGeneratorArgs("GeneratorDiffConfigType.yaml").AddAssembly(typeof(CodeGeneratorTest).Assembly)));
-            ClassicAssert.AreEqual("Script 'GeneratorDiffConfigType.yaml' is invalid: [Generate.Type] Type 'OnRamp.Test.Generators.ScriptsGenerator, OnRamp.Test' RootType 'CodeGenScript' must be the same as the ConfigType 'EntityConfig'.", ex.Message);
+            ClassicAssert.AreEqual("Script 'GeneratorDiffConfigType.yaml' is invalid: [Generate.Type] Type 'OnRamp.Test.Generators.ScriptsGenerator, OnRamp.Test' RootType 'CodeGenScript' must be assignable from the ConfigType 'EntityConfig'.", ex.Message);
+        }
+
+        /// <summary>
+        /// Verifies a generator targeting a base root accepts a derived root configuration.
+        /// </summary>
+        [Test]
+        public async Task B115_Generator_BaseRootAcceptsDerivedConfigType()
+        {
+            var generator = await CodeGenerator.CreateAsync(new CodeGeneratorArgs("GeneratorExtendedRoot.yaml").AddAssembly(typeof(CodeGeneratorTest).Assembly));
+            var root = await generator.LoadConfigAsync(
+                new StringReader("{\"name\":\"Person\",\"properties\":[{\"name\":\"Id\",\"sqlName\":\"id\",\"dbType\":\"int\"}]}"),
+                StreamContentType.Json);
+
+            ClassicAssert.IsInstanceOf<OnRamp.Test.Config.FinalEntityConfig>(root);
+            ClassicAssert.IsInstanceOf<OnRamp.Test.Config.FinalPropertyConfig>(((OnRamp.Test.Config.EntityConfig)root).Properties[0]);
+        }
+
+        /// <summary>
+        /// Verifies templates can read replacement-only members from config objects declared as base types.
+        /// </summary>
+        [Test]
+        public async Task B116_HandlebarsTemplatesReadReplacementProperties()
+        {
+            var generator = await CodeGenerator.CreateAsync(new CodeGeneratorArgs("GeneratorExtendedRoot.yaml").AddAssembly(typeof(CodeGeneratorTest).Assembly));
+            var root = await generator.LoadConfigAsync(
+                new StringReader("{\"name\":\"Person\",\"properties\":[{\"name\":\"Id\",\"type\":\"datetime\",\"sqlName\":\"ID\",\"dbType\":\"int\"},{\"name\":\"Code\",\"type\":\"guid\",\"dbType\":\"string\"}]}"),
+                StreamContentType.Json);
+            var template = new HandlebarsCodeGenerator(
+                "{{#each Properties}}{{Name}}:{{#if SqlName}}{{SqlName}}:{{upper SqlName}}{{else}}no-sql-name{{/if}}:{{#if DbType}}{{DbType}}{{#ifeq DbType 'int'}}:integer{{else}}:other{{/ifeq}}{{else}}no-db-type{{/if}}:{{#ifeq Type 'guid'}}{{upper Type}}{{else}}{{Type}}{{/ifeq}};{{/each}}");
+
+            Assert.That(template.Generate(root), Is.EqualTo("Id:ID:ID:int:integer:datetime;Code:no-sql-name:string:other:GUID;"));
         }
 
         /// <summary>
@@ -143,13 +175,13 @@ namespace OnRamp.Test
         }
 
         /// <summary>
-        /// Verifies inherited scripts cannot change the root configuration type.
+        /// Verifies inherited scripts with unrelated configuration types are rejected.
         /// </summary>
         [Test]
         public void C100_Inherits_DiffConfigType()
         {
             var ex = Assert.ThrowsAsync<CodeGenException>(asyncCode: () => CodeGenerator.CreateAsync(new CodeGeneratorArgs("InheritsDiffConfigType.yaml").AddAssembly(typeof(CodeGeneratorTest).Assembly)));
-            ClassicAssert.AreEqual("Script 'InheritsDiffConfigType.yaml' is invalid: Script 'InheritsDiffConfigType2.yaml' is invalid: [ConfigType] Inherited ConfigType 'OnRamp.Test.Config.InheritAlternateConfigType, OnRamp.Test' must be the same as root ConfigType 'OnRamp.Scripts.CodeGenScript'.", ex.Message);
+            ClassicAssert.AreEqual("Script 'InheritsDiffConfigType.yaml' is invalid: Script 'InheritsDiffConfigType2.yaml' is invalid: [ConfigType] Inherited ConfigType 'OnRamp.Test.Config.InheritAlternateConfigType, OnRamp.Test' must be assignable from root ConfigType 'OnRamp.Scripts.CodeGenScript'.", ex.Message);
         }
 
         /// <summary>
@@ -160,6 +192,29 @@ namespace OnRamp.Test
         {
             var cg = await CodeGenerator.CreateAsync(new CodeGeneratorArgs("InheritsSameConfigType.yaml").AddAssembly(typeof(CodeGeneratorTest).Assembly));
             ClassicAssert.NotNull(cg);
+        }
+
+        /// <summary>
+        /// Verifies scripts targeting a base config type can be inherited by a derived config root.
+        /// </summary>
+        [Test]
+        public async Task C120_Inherits_BaseConfigIntoDerivedRoot()
+        {
+            var cg = await CodeGenerator.CreateAsync(new CodeGeneratorArgs("InheritsExtendedConfigType.yaml").AddAssembly(typeof(CodeGeneratorTest).Assembly));
+
+            ClassicAssert.AreEqual(typeof(OnRamp.Test.Config.FinalEntityConfig), cg.Scripts.GetConfigType());
+            ClassicAssert.AreEqual(2, cg.Scripts.Generators!.Count);
+        }
+
+        /// <summary>
+        /// Verifies a script targeting a derived config type cannot be inherited by a base config root.
+        /// </summary>
+        [Test]
+        public void C130_Inherits_DerivedConfigIntoBaseRoot()
+        {
+            var ex = Assert.ThrowsAsync<CodeGenException>(asyncCode: () => CodeGenerator.CreateAsync(new CodeGeneratorArgs("InheritsBaseFromExtendedConfigType.yaml").AddAssembly(typeof(CodeGeneratorTest).Assembly)));
+
+            ClassicAssert.AreEqual("Script 'InheritsBaseFromExtendedConfigType.yaml' is invalid: Script 'GeneratorExtendedRoot.yaml' is invalid: [ConfigType] Inherited ConfigType 'OnRamp.Test.Config.FinalEntityConfig, OnRamp.Test' must be assignable from root ConfigType 'OnRamp.Test.Config.EntityConfig, OnRamp.Test'.", ex.Message);
         }
 
         /// <summary>

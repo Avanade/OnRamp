@@ -68,15 +68,25 @@ namespace OnRamp.Config
         /// </summary>
         private void CheckConfiguration()
         {
+            var appendedOptions = ConfigPropertyOptions.Resolve(GetType());
             foreach (var pi in GetType().GetProperties())
             {
-                foreach (var psa in pi.GetCustomAttributes(typeof(CodeGenPropertyAttribute), true).OfType<CodeGenPropertyAttribute>())
+                string[]? extendedOptions = null;
+                if (appendedOptions.Count > 0 && (pi.GetMethod ?? pi.SetMethod)?.IsStatic != true && pi.GetIndexParameters().Length == 0)
+                    appendedOptions.TryGetValue(pi.Name, out extendedOptions);
+
+                var propertyAttributes = extendedOptions == null
+                    ? pi.GetCustomAttributes(typeof(CodeGenPropertyAttribute), true).OfType<CodeGenPropertyAttribute>()
+                    : [pi.GetCustomAttribute<CodeGenPropertyAttribute>()!];
+
+                foreach (var psa in propertyAttributes)
                 {
                     if (psa.IsMandatory && pi.GetValue(this) == null)
                         throw new CodeGenException(this, pi.Name, "Value is mandatory.");
 
-                    if (psa.Options != null && psa.Options.Length > 0 && pi.GetValue(this) is string val && !psa.Options.Contains(val))
-                        throw new CodeGenException(this, pi.Name, $"Value '{val}' is invalid; valid values are: {string.Join(", ", psa.Options.Select(x => $"'{x}'"))}.");
+                    var options = extendedOptions ?? psa.Options;
+                    if (options != null && options.Length > 0 && pi.GetValue(this) is string val && !options.Contains(val))
+                        throw new CodeGenException(this, pi.Name, $"Value '{val}' is invalid; valid values are: {string.Join(", ", options.Select(x => $"'{x}'"))}.");
                 }
 
                 foreach (var pcsa in pi.GetCustomAttributes(typeof(CodeGenPropertyCollectionAttribute), true).OfType<CodeGenPropertyCollectionAttribute>())
@@ -106,19 +116,20 @@ namespace OnRamp.Config
                 return [];
 
             var dict = new Dictionary<PropertyInfo, HashSet<object?>>();
-            foreach (var pi in typeof(T).GetProperties())
-            {
-                foreach (var psa in pi.GetCustomAttributes(typeof(CodeGenPropertyAttribute), true).OfType<CodeGenPropertyAttribute>())
-                {
-                    if (psa.IsUnique)
-                        dict.Add(pi, []);
-                }
-            }
 
             foreach (var entity in coll)
             {
+                foreach (var pi in entity.GetType().GetProperties())
+                {
+                    if (pi.GetCustomAttributes(typeof(CodeGenPropertyAttribute), true).OfType<CodeGenPropertyAttribute>().Any(x => x.IsUnique) && !dict.ContainsKey(pi))
+                        dict.Add(pi, []);
+                }
+
                 foreach (var kvp in dict)
                 {
+                    if (!kvp.Key.DeclaringType!.IsInstanceOfType(entity))
+                        continue;
+
                     var val = kvp.Key.GetValue(entity);
                     if (kvp.Value.TryGetValue(val, out _))
                         throw new CodeGenException(entity, kvp.Key.Name, $"Value '{val}' is not unique.");
@@ -149,14 +160,6 @@ namespace OnRamp.Config
                 return [];
 
             var unique = new Dictionary<PropertyInfo, HashSet<object?>>();
-            foreach (var pi in typeof(T).GetProperties())
-            {
-                foreach (var psa in pi.GetCustomAttributes(typeof(CodeGenPropertyAttribute), true).OfType<CodeGenPropertyAttribute>())
-                {
-                    if (psa.IsUnique)
-                        unique.Add(pi, []);
-                }
-            }
 
             foreach (var (key, entity) in map)
             {
@@ -167,8 +170,17 @@ namespace OnRamp.Config
                 }
 
                 entity.SetMapEntry(propertyName, key);
+                foreach (var pi in entity.GetType().GetProperties())
+                {
+                    if (pi.GetCustomAttributes(typeof(CodeGenPropertyAttribute), true).OfType<CodeGenPropertyAttribute>().Any(x => x.IsUnique) && !unique.ContainsKey(pi))
+                        unique.Add(pi, []);
+                }
+
                 foreach (var kvp in unique)
                 {
+                    if (!kvp.Key.DeclaringType!.IsInstanceOfType(entity))
+                        continue;
+
                     var value = kvp.Key.GetValue(entity);
                     if (kvp.Value.TryGetValue(value, out _))
                         throw new CodeGenException(entity, kvp.Key.Name, $"Value '{value}' is not unique.");

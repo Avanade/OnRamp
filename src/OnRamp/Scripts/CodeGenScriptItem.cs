@@ -103,8 +103,8 @@ namespace OnRamp.Scripts
                     throw new CodeGenException(this, nameof(Type), $"Type '{Type}' does not implement CodeGeneratorBase and/or have a default parameterless constructor.");
 
                 _generator = (CodeGeneratorBase)(Activator.CreateInstance(type) ?? throw new CodeGenException(this, nameof(Type), $"Type '{Type}' was unable to be instantiated."));
-                if (_generator.RootType != Root!.GetConfigType())
-                    throw new CodeGenException(this, nameof(Type), $"Type '{Type}' RootType '{_generator.RootType.Name}' must be the same as the ConfigType '{Root!.GetConfigType().Name}'.");
+                if (!_generator.RootType.IsAssignableFrom(Root!.GetConfigType()))
+                    throw new CodeGenException(this, nameof(Type), $"Type '{Type}' RootType '{_generator.RootType.Name}' must be assignable from the ConfigType '{Root!.GetConfigType().Name}'.");
             }
             catch (CodeGenException) { throw; }
             catch (Exception ex) { throw new CodeGenException(this, nameof(Type), $"Type '{Type}' is invalid: {ex.Message}"); }

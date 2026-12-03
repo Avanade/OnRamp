@@ -84,6 +84,51 @@ namespace OnRamp.Test
         }
 
         /// <summary>
+        /// Verifies schema traversal follows the final type in a chained replacement.
+        /// </summary>
+        [Test]
+        public void GenerateSchemaForChainedReplacement()
+        {
+            using var document = JsonDocument.Parse(ReferenceGenerationCases.Schema(typeof(FinalEntityConfig)));
+            var properties = document.RootElement.GetProperty("definitions").GetProperty("Property").GetProperty("properties");
+            Assert.That(properties.GetProperty("sqlName").GetProperty("type").GetString(), Is.EqualTo("string"));
+            Assert.That(properties.GetProperty("dbType").GetProperty("type").GetString(), Is.EqualTo("string"));
+        }
+
+        /// <summary>
+        /// Verifies schemas contain the inherited and appended options for each effective type.
+        /// </summary>
+        [Test]
+        public void GenerateSchemaWithAppendedOptions()
+        {
+            Assert.That(Options(typeof(EntityConfig)), Is.EqualTo(new[] { "string", "int", "decimal" }));
+            Assert.That(Options(typeof(ExtendedEntityConfig)), Is.EqualTo(new[] { "string", "int", "decimal", "datetime" }));
+            Assert.That(Options(typeof(FinalEntityConfig)), Is.EqualTo(new[] { "string", "int", "decimal", "datetime", "guid" }));
+            Assert.That(Options(typeof(VirtualOptionsEntityConfig)), Is.EqualTo(new[] { "string", "int", "decimal", "datetime" }));
+
+            static string[] Options(Type rootType)
+            {
+                using var document = JsonDocument.Parse(ReferenceGenerationCases.Schema(rootType));
+                return document.RootElement.GetProperty("definitions").GetProperty("Property").GetProperty("properties")
+                    .GetProperty("type").GetProperty("enum").EnumerateArray().Select(x => x.GetString()).ToArray();
+            }
+        }
+
+        /// <summary>
+        /// Verifies schema references use a replacement's explicit class identity.
+        /// </summary>
+        [Test]
+        public void GenerateSchemaUsesReplacementClassIdentity()
+        {
+            using var document = JsonDocument.Parse(ReferenceGenerationCases.Schema(typeof(NamedReplacementEntityConfig)));
+            var definitions = document.RootElement.GetProperty("definitions");
+            var property = definitions.GetProperty("Entity").GetProperty("properties").GetProperty("properties").GetProperty("items");
+            Assert.That(property.GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/DatabaseProperty"));
+            Assert.That(definitions.TryGetProperty("Property", out _), Is.False);
+            Assert.That(definitions.GetProperty("DatabaseProperty").GetProperty("properties").TryGetProperty("dbType", out _), Is.True);
+        }
+
+        /// <summary>
         /// Verifies mandatory collections require presence without changing nullability or array constraints.
         /// </summary>
         [Test]
