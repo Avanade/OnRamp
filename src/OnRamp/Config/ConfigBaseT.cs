@@ -31,6 +31,11 @@ namespace OnRamp.Config
         internal override Type RootType => typeof(TRoot);
 
         /// <summary>
+        /// Gets the <see cref="Parent"/> <see cref="Type"/>.
+        /// </summary>
+        internal override Type ParentType => typeof(TParent);
+
+        /// <summary>
         /// Overrides the <see cref="Root"/> and <see cref="Parent"/> values.
         /// </summary>
         /// <param name="root">The <see cref="Root"/>.</param>
@@ -57,12 +62,26 @@ namespace OnRamp.Config
         /// <remarks>Declared defaults are applied to unset writable properties before validation. Prior to the protected <see cref="PrepareAsync()"/> invocation, all properties marked up with <see cref="CodeGenPropertyAttribute.IsMandatory"/> and/or <see cref="CodeGenPropertyAttribute.Options"/> are validated. Metadata overrides declared with <see cref="CodeGenOverridePropertyAttribute"/> apply to defaults and validation.</remarks>
         public async Task PrepareAsync(TRoot root, TParent parent)
         {
-            Root = root;
-            Parent = parent;
-            var propertyMetadata = ConfigPropertyMetadata.Resolve(GetType());
-            ApplyDefaultValues(this, propertyMetadata);
-            CheckConfiguration(propertyMetadata);
-            await PrepareAsync().ConfigureAwait(false);
+            // Share the active parent's pass so helpers can recognize children prepared by base implementations.
+            var scope = (ReferenceEquals(parent, this) ? null : parent?.ActivePreparationScope) ?? new object();
+            var previousScope = ActivePreparationScope;
+            ActivePreparationScope = scope;
+            CompletedPreparationScope = null;
+
+            try
+            {
+                Root = root;
+                Parent = parent;
+                var propertyMetadata = ConfigPropertyMetadata.Resolve(GetType());
+                ApplyDefaultValues(this, propertyMetadata);
+                CheckConfiguration(propertyMetadata);
+                await PrepareAsync().ConfigureAwait(false);
+                CompletedPreparationScope = scope;
+            }
+            finally
+            {
+                ActivePreparationScope = previousScope;
+            }
         }
 
         /// <summary>
@@ -115,6 +134,35 @@ namespace OnRamp.Config
                 if (map?.IsMandatory == true && pi.GetValue(this) == null)
                     throw new CodeGenException(this, pi.Name, "Map is mandatory.");
             }
+        }
+
+        /// <summary>
+        /// Prepares an optional child configuration with the current root and owner.
+        /// </summary>
+        /// <typeparam name="T">The child configuration type.</typeparam>
+        /// <param name="child">The child to prepare, or null.</param>
+        /// <returns>The same child, or null.</returns>
+        /// <remarks>A child already successfully prepared with the same root and parent in the current preparation pass is not prepared again. Direct calls to <see cref="PrepareAsync(TRoot, TParent)"/> still prepare the child, and a later preparation pass prepares it again. A child already being prepared cannot be prepared recursively or concurrently through this helper.</remarks>
+        protected async Task<T?> PrepareChildAsync<T>(T? child) where T : ConfigBase
+        {
+            if (child == null)
+                return null;
+
+            var root = Root ?? throw new InvalidOperationException($"Type '{GetType().FullName}' must have a root before preparing a child configuration.");
+            if (!child.RootType.IsInstanceOfType(root))
+                throw new InvalidOperationException($"Child type '{child.GetType().FullName}' requires root type '{child.RootType.FullName}', not '{root.GetType().FullName}'.");
+
+            if (!child.ParentType.IsInstanceOfType(this))
+                throw new InvalidOperationException($"Child type '{child.GetType().FullName}' requires parent type '{child.ParentType.FullName}', not '{GetType().FullName}'.");
+
+            if (child.ActivePreparationScope != null)
+                throw new InvalidOperationException($"Child type '{child.GetType().FullName}' is already being prepared.");
+
+            if (ActivePreparationScope != null && ReferenceEquals(child.CompletedPreparationScope, ActivePreparationScope) && ReferenceEquals(child.RootConfig, root) && ReferenceEquals(child.ParentConfig, this))
+                return child;
+
+            await child.PrepareAsync(root, this).ConfigureAwait(false);
+            return child;
         }
 
         /// <summary>

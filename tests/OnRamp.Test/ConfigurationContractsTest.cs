@@ -116,6 +116,108 @@ namespace OnRamp.Test
         }
 
         /// <summary>
+        /// Verifies added children are prepared once per pass alongside base-prepared children.
+        /// </summary>
+        [Test]
+        public async Task ChildPreparationHelperReusesBasePreparationAndPreparesNewChildren()
+        {
+            const string json = "{\"name\":\"Person\",\"properties\":[{\"name\":\"Listed\"}],\"primary\":{\"name\":\"Existing\"},\"additional\":{\"name\":\"Added\"},\"propertyMap\":{\"one\":{\"name\":\"Mapped\"}},\"branch\":{\"leaf\":{\"label\":\"Nested\"}}}";
+            var root = JsonSerializer.Deserialize<ChildPreparingEntityConfig>(json, OnRamp.Utility.JsonSerializer.CreateOptions(typeof(ChildPreparingEntityConfig)))!;
+            var listed = (ChildPreparationTrackingPropertyConfig)root.Properties![0];
+            var existing = (ChildPreparationTrackingPropertyConfig)root.Primary!;
+            var added = (ChildPreparationTrackingPropertyConfig)root.Additional!;
+            var mapped = (ChildPreparationTrackingPropertyConfig)root.PropertyMap!["one"];
+            var branch = root.Branch!;
+            var leaf = branch.Leaf!;
+
+            await root.PrepareAsync(root, root);
+
+            foreach (var child in new[] { listed, existing, added, mapped })
+            {
+                Assert.That(child.PrepareCalls, Is.EqualTo(1));
+                Assert.That(child.Root, Is.SameAs(root));
+                Assert.That(child.Parent, Is.SameAs(root));
+                Assert.That(child.Type, Is.EqualTo("string"));
+            }
+            Assert.That(root.Additional, Is.SameAs(added));
+            Assert.That(branch.Root, Is.SameAs(root));
+            Assert.That(branch.Parent, Is.SameAs(root));
+            Assert.That(leaf.Root, Is.SameAs(root));
+            Assert.That(leaf.Parent, Is.SameAs(branch));
+            Assert.That(leaf.PrepareCalls, Is.EqualTo(1));
+
+            await root.PrepareAsync(root, root);
+            foreach (var child in new[] { listed, existing, added, mapped })
+                Assert.That(child.PrepareCalls, Is.EqualTo(2));
+            Assert.That(leaf.PrepareCalls, Is.EqualTo(2));
+
+            added.Type = "invalid";
+            var error = Assert.ThrowsAsync<CodeGenException>(asyncCode: () => root.PrepareAsync(root, root));
+            Assert.That(error.Message, Does.Contain("Value 'invalid' is invalid"));
+        }
+
+        /// <summary>
+        /// Verifies nulls, missing context, and incompatible child contexts are handled explicitly.
+        /// </summary>
+        [Test]
+        public async Task ChildPreparationHelperChecksContextAndPreservesNull()
+        {
+            var root = new ChildPreparingEntityConfig { Name = "Person" };
+            Assert.That(await root.PrepareOneAsync<PropertyConfig>(null), Is.Null);
+            var missingRoot = Assert.ThrowsAsync<InvalidOperationException>(asyncCode: () => root.PrepareOneAsync(new PropertyConfig { Name = "Child" }));
+            Assert.That(missingRoot.Message, Does.Contain("must have a root"));
+
+            await root.PrepareAsync(root, root);
+            Assert.That(root.Additional, Is.Null);
+            var wrongRoot = Assert.ThrowsAsync<InvalidOperationException>(asyncCode: () => root.PrepareOneAsync(new ChildWithDifferentRootConfig()));
+            Assert.That(wrongRoot.Message, Does.Contain("requires root type"));
+            var wrongParent = Assert.ThrowsAsync<InvalidOperationException>(asyncCode: () => root.PrepareOneAsync(new ChildWithDifferentParentConfig()));
+            Assert.That(wrongParent.Message, Does.Contain("requires parent type"));
+
+            var child = new ChildPreparationTrackingPropertyConfig { Name = "Child" };
+            Assert.That(await root.PrepareOneAsync(child), Is.SameAs(child));
+            Assert.That(child.Root, Is.SameAs(root));
+            Assert.That(child.Parent, Is.SameAs(root));
+            await root.PrepareOneAsync(child);
+            Assert.That(child.PrepareCalls, Is.EqualTo(2));
+        }
+
+        /// <summary>
+        /// Verifies a failed explicit re-preparation does not leave a child marked as successfully prepared.
+        /// </summary>
+        [Test]
+        public async Task ChildPreparationHelperRetriesAfterFailedPreparation()
+        {
+            var root = new RetryChildRootConfig { Name = "Person", Child = new FailSecondChildConfig { Name = "Child" } };
+            await root.PrepareAsync(root, root);
+            Assert.That(root.Child.Attempts, Is.EqualTo(3));
+        }
+
+        /// <summary>
+        /// Verifies changing the parent context requires another preparation in the same pass.
+        /// </summary>
+        [Test]
+        public async Task ChildPreparationHelperRepreparesWhenContextChanges()
+        {
+            var root = new ReparentChildRootConfig { Name = "Person", Child = new ChildPreparationTrackingPropertyConfig { Name = "Child" } };
+            await root.PrepareAsync(root, root);
+            Assert.That(root.Child.PrepareCalls, Is.EqualTo(2));
+            Assert.That(root.Child.Parent, Is.SameAs(root));
+        }
+
+        /// <summary>
+        /// Verifies recursive child preparation fails instead of recursing indefinitely.
+        /// </summary>
+        [Test]
+        public void ChildPreparationHelperRejectsCycles()
+        {
+            var root = new ChildPreparationCycleRoot();
+            root.Child = root;
+            var error = Assert.ThrowsAsync<InvalidOperationException>(asyncCode: () => root.PrepareAsync(root, root));
+            Assert.That(error.Message, Does.Contain("already being prepared"));
+        }
+
+        /// <summary>
         /// Verifies invalid configuration fails validation before child defaulting occurs.
         /// </summary>
         [TestCase(null, "Value is mandatory.")]
@@ -607,6 +709,51 @@ namespace OnRamp.Test
             Assert.Throws<FormatException>((System.Action)(() => root.TryGetCustomProperty<int>("count", out _)));
             Assert.Throws<FormatException>((System.Action)(() => root.GetRuntimeParameter<int>("count")));
             Assert.Throws<FormatException>((System.Action)(() => root.TryGetRuntimeParameter<int>("count", out _)));
+        }
+
+        private sealed class FailSecondChildConfig : PropertyConfig
+        {
+            public int Attempts { get; private set; }
+
+            protected override Task PrepareAsync()
+            {
+                Attempts++;
+                if (Attempts == 2)
+                    throw new InvalidOperationException("Expected preparation failure.");
+                return Task.CompletedTask;
+            }
+        }
+
+        private sealed class RetryChildRootConfig : EntityConfig
+        {
+            public FailSecondChildConfig Child { get; set; }
+
+            protected override async Task PrepareAsync()
+            {
+                await base.PrepareAsync().ConfigureAwait(false);
+                Child = await PrepareChildAsync(Child).ConfigureAwait(false);
+                try
+                {
+                    await Child.PrepareAsync(this, this).ConfigureAwait(false);
+                }
+                catch (InvalidOperationException ex) when (ex.Message == "Expected preparation failure.")
+                {
+                }
+                Child = await PrepareChildAsync(Child).ConfigureAwait(false);
+            }
+        }
+
+        private sealed class ReparentChildRootConfig : EntityConfig
+        {
+            public ChildPreparationTrackingPropertyConfig Child { get; set; }
+
+            protected override async Task PrepareAsync()
+            {
+                await base.PrepareAsync().ConfigureAwait(false);
+                Child = await PrepareChildAsync(Child).ConfigureAwait(false);
+                Child.OverrideRootAndParent(this, new EntityConfig());
+                Child = await PrepareChildAsync(Child).ConfigureAwait(false);
+            }
         }
     }
 }

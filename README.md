@@ -121,6 +121,18 @@ The scope applies to the named property on the owner and its derived types, incl
 
 `CodeGenOverrideProperty` changes existing metadata on a derived configuration type. It supports `Title`, `Description`, and `Markdown`, plus tri-state overrides for `IsMandatory`, `IsImportant`, and scalar-property `IsUnique`; `Unchanged` leaves the inherited value intact. `AppendOptions` extends an existing scalar property's allowed values without redeclaring it. The original options come first, followed by additions from base to derived types; duplicate additions are ignored using case-sensitive comparison. The named property must be a readable string with a non-empty `CodeGenPropertyAttribute.Options` list. `DefaultValue` replaces the property's declared [`DefaultValueAttribute`](https://learn.microsoft.com/dotnet/api/system.componentmodel.defaultvalueattribute) value, including by explicitly setting it to `null`. Defaults are applied to unset writable properties before validation; generated JSON Schema and Markdown use the same effective default. Overrides are applied base to derived, so a later replacement can refine or reverse an earlier override. Runtime validation, JSON Schema, Markdown output, and Markdown property callbacks all use the effective metadata.
 
+Added child configurations must be prepared explicitly. For a single optional child, call the protected `PrepareChildAsync` helper from your configuration's `PrepareAsync` override:
+
+```csharp
+protected override async Task PrepareAsync()
+{
+    await base.PrepareAsync().ConfigureAwait(false);
+    Primary = await PrepareChildAsync(Primary).ConfigureAwait(false);
+}
+```
+
+The helper preserves nulls and supplies the current root and owner as the child's parent. It skips a child already successfully prepared with that same root and parent during the current preparation pass, including one prepared by a base implementation. A later preparation pass validates and prepares the child again; calling the child's public `PrepareAsync` directly also always prepares it. No child properties are traversed automatically. The child configuration's declared root and parent types must accept the current root and owner. Attempting to prepare a child that is already being prepared fails explicitly.
+
 For a map of configuration objects, annotate the property and prepare it from `PrepareAsync`:
 
 ```csharp

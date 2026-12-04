@@ -200,18 +200,102 @@ namespace OnRamp.Test.Config
         protected override async Task PrepareAsync()
         {
             await base.PrepareAsync().ConfigureAwait(false);
-            if (Primary != null)
-                await Primary.PrepareAsync(this, this).ConfigureAwait(false);
-            if (Untouched != null)
-                await Untouched.PrepareAsync(this, this).ConfigureAwait(false);
+            Primary = await PrepareChildAsync(Primary).ConfigureAwait(false);
+            Untouched = await PrepareChildAsync(Untouched).ConfigureAwait(false);
             if (ArrayProperties != null)
                 foreach (var property in ArrayProperties)
-                    await property.PrepareAsync(this, this).ConfigureAwait(false);
+                    await PrepareChildAsync(property).ConfigureAwait(false);
             if (InterfaceProperties != null)
                 foreach (var property in InterfaceProperties)
-                    await property.PrepareAsync(this, this).ConfigureAwait(false);
+                    await PrepareChildAsync(property).ConfigureAwait(false);
             PropertyMap = await PrepareMapAsync(PropertyMap, nameof(PropertyMap)).ConfigureAwait(false);
         }
+    }
+
+    [CodeGenReplace(typeof(ExtendedPropertyConfig), typeof(ChildPreparationTrackingPropertyConfig))]
+    public class ChildPreparingEntityConfig : ExtendedEntityConfig
+    {
+        [JsonPropertyName("additional")]
+        [CodeGenProperty("Key")]
+        public PropertyConfig? Additional { get; set; }
+
+        [JsonPropertyName("branch")]
+        [CodeGenProperty("Key")]
+        public ChildPreparationBranchConfig? Branch { get; set; }
+
+        public Task<T?> PrepareOneAsync<T>(T? child) where T : ConfigBase => PrepareChildAsync(child);
+
+        protected override async Task PrepareAsync()
+        {
+            await base.PrepareAsync().ConfigureAwait(false);
+            Primary = await PrepareChildAsync(Primary).ConfigureAwait(false);
+            Additional = await PrepareChildAsync(Additional).ConfigureAwait(false);
+            Additional = await PrepareChildAsync(Additional).ConfigureAwait(false);
+            Branch = await PrepareChildAsync(Branch).ConfigureAwait(false);
+            if (Properties != null)
+                foreach (var property in Properties)
+                    await PrepareChildAsync(property).ConfigureAwait(false);
+            if (PropertyMap != null)
+                foreach (var property in PropertyMap.Values)
+                    await PrepareChildAsync(property).ConfigureAwait(false);
+        }
+    }
+
+    public class ChildPreparationTrackingPropertyConfig : ExtendedPropertyConfig
+    {
+        public int PrepareCalls { get; private set; }
+
+        protected override async Task PrepareAsync()
+        {
+            await Task.Yield();
+            PrepareCalls++;
+            await base.PrepareAsync().ConfigureAwait(false);
+        }
+    }
+
+    [CodeGenClass("ChildPreparationBranch")]
+    [CodeGenCategory("Key")]
+    public class ChildPreparationBranchConfig : ConfigBase<EntityConfig, EntityConfig>
+    {
+        [JsonPropertyName("leaf")]
+        [CodeGenProperty("Key")]
+        public ChildPreparationLeafConfig? Leaf { get; set; }
+
+        protected override async Task PrepareAsync() => Leaf = await PrepareChildAsync(Leaf).ConfigureAwait(false);
+    }
+
+    [CodeGenClass("ChildPreparationLeaf")]
+    [CodeGenCategory("Key")]
+    public class ChildPreparationLeafConfig : ConfigBase<EntityConfig, ChildPreparationBranchConfig>
+    {
+        [JsonPropertyName("label")]
+        [CodeGenProperty("Key", IsMandatory = true)]
+        public string? Label { get; set; }
+
+        public int PrepareCalls { get; private set; }
+
+        protected override Task PrepareAsync()
+        {
+            PrepareCalls++;
+            return Task.CompletedTask;
+        }
+    }
+
+    public class ChildWithDifferentRootConfig : ConfigBase<PropertyConfig, EntityConfig>
+    {
+        protected override Task PrepareAsync() => Task.CompletedTask;
+    }
+
+    public class ChildWithDifferentParentConfig : ConfigBase<EntityConfig, PropertyConfig>
+    {
+        protected override Task PrepareAsync() => Task.CompletedTask;
+    }
+
+    public class ChildPreparationCycleRoot : ConfigRootBase<ChildPreparationCycleRoot>
+    {
+        public ChildPreparationCycleRoot? Child { get; set; }
+
+        protected override async Task PrepareAsync() => Child = await PrepareChildAsync(Child).ConfigureAwait(false);
     }
 
     [CodeGenReplace(typeof(PropertyConfig), typeof(ListScopedPropertyConfig), OwnerType = typeof(EntityConfig), PropertyName = nameof(EntityConfig.Properties))]
