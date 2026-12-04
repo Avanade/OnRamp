@@ -96,6 +96,42 @@ namespace OnRamp.Test
         }
 
         /// <summary>
+        /// Verifies each property references its effective scoped or global configuration type.
+        /// </summary>
+        [Test]
+        public void GenerateSchemaWithPropertyScopedReplacements()
+        {
+            using var document = JsonDocument.Parse(ReferenceGenerationCases.Schema(typeof(ScopedEntityConfig)));
+            var definitions = document.RootElement.GetProperty("definitions");
+            var properties = definitions.GetProperty("Entity").GetProperty("properties");
+            Assert.That(properties.GetProperty("properties").GetProperty("items").GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/ListProperty"));
+            Assert.That(properties.GetProperty("primary").GetProperty("allOf")[0].GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/PrimaryProperty"));
+            Assert.That(properties.GetProperty("propertyMap").GetProperty("additionalProperties").GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/MapProperty"));
+            Assert.That(properties.GetProperty("arrayProperties").GetProperty("items").GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/ListProperty"));
+            Assert.That(properties.GetProperty("interfaceProperties").GetProperty("items").GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/ListProperty"));
+            Assert.That(properties.GetProperty("untouched").GetProperty("allOf")[0].GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/Property"));
+            Assert.That(definitions.GetProperty("PrimaryProperty").GetProperty("properties").GetProperty("nested").GetProperty("allOf")[0].GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/Property"));
+            var listType = definitions.GetProperty("ListProperty").GetProperty("properties").GetProperty("type");
+            Assert.That(listType.GetProperty("default").GetString(), Is.EqualTo("datetime"));
+            Assert.That(listType.GetProperty("enum").EnumerateArray().Select(x => x.GetString()), Does.Contain("datetime"));
+
+            using var chained = JsonDocument.Parse(ReferenceGenerationCases.Schema(typeof(ScopedGlobalEntityConfig)));
+            var chainedProperties = chained.RootElement.GetProperty("definitions").GetProperty("Entity").GetProperty("properties");
+            Assert.That(chainedProperties.GetProperty("properties").GetProperty("items").GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/AlternateListProperty"));
+            Assert.That(chainedProperties.GetProperty("primary").GetProperty("allOf")[0].GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/FinalPrimaryProperty"));
+            Assert.That(chainedProperties.GetProperty("propertyMap").GetProperty("additionalProperties").GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/FinalMapProperty"));
+            Assert.That(chainedProperties.GetProperty("untouched").GetProperty("allOf")[0].GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/GlobalProperty"));
+
+            using var nested = JsonDocument.Parse(ReferenceGenerationCases.Schema(typeof(NestedScopedEntityConfig)));
+            var nestedProperty = nested.RootElement.GetProperty("definitions").GetProperty("PrimaryProperty").GetProperty("properties").GetProperty("nested");
+            Assert.That(nestedProperty.GetProperty("allOf")[0].GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/MapProperty"));
+
+            using var intermediate = JsonDocument.Parse(ReferenceGenerationCases.Schema(typeof(ScopedIntermediateEntityConfig)));
+            var intermediateProperty = intermediate.RootElement.GetProperty("definitions").GetProperty("Entity").GetProperty("properties").GetProperty("untouched");
+            Assert.That(intermediateProperty.GetProperty("allOf")[0].GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/FinalGlobalProperty"));
+        }
+
+        /// <summary>
         /// Verifies schemas contain the inherited and appended options for each effective type.
         /// </summary>
         [Test]

@@ -136,6 +136,20 @@ namespace OnRamp.Test
         }
 
         /// <summary>
+        /// Verifies scoped types are loaded and exposed to templates for both supported config formats.
+        /// </summary>
+        [TestCase(StreamContentType.Json, "{\"name\":\"Person\",\"properties\":[{\"name\":\"Item\",\"listTag\":\"list\"}],\"primary\":{\"name\":\"Primary\",\"primaryTag\":\"primary\"}}")]
+        [TestCase(StreamContentType.Yaml, "name: Person\nproperties:\n  - name: Item\n    listTag: list\nprimary:\n  name: Primary\n  primaryTag: primary\n")]
+        public async Task B117_PropertyScopedReplacementsReachTemplates(StreamContentType contentType, string config)
+        {
+            var generator = await CodeGenerator.CreateAsync(new CodeGeneratorArgs("GeneratorScopedRoot.yaml").AddAssembly(typeof(CodeGeneratorTest).Assembly));
+            var root = await generator.LoadConfigAsync(new StringReader(config), contentType);
+            var template = new HandlebarsCodeGenerator("{{Primary.PrimaryTag}}:{{#each Properties}}{{ListTag}}{{/each}}");
+
+            Assert.That(template.Generate(root), Is.EqualTo("primary:list"));
+        }
+
+        /// <summary>
         /// Verifies generators must implement the required base type.
         /// </summary>
         [Test]

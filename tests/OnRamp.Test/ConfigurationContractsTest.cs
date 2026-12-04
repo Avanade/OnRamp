@@ -4,6 +4,7 @@ using OnRamp.Test.Config;
 using System;
 using System.Collections.Generic;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 
 namespace OnRamp.Test
@@ -207,6 +208,188 @@ namespace OnRamp.Test
 
             var serialized = System.Text.Json.JsonSerializer.Serialize(root, typeof(FinalEntityConfig), OnRamp.Utility.JsonSerializer.CreateOptions(typeof(FinalEntityConfig)));
             Assert.That(serialized, Does.Contain("\"sqlName\":\"id\"").And.Contain("\"dbType\":\"int\""));
+        }
+
+        /// <summary>
+        /// Verifies scoped replacements affect only the selected scalar, collection, and map properties.
+        /// </summary>
+        [Test]
+        public async Task PropertyScopedReplacementsDeserializeAndRoundTrip()
+        {
+            const string json = "{\"name\":\"Person\",\"properties\":[{\"name\":\"List\",\"listTag\":\"list\"}],\"primary\":{\"name\":\"Primary\",\"primaryTag\":\"primary\",\"nested\":{\"name\":\"Nested\"}},\"propertyMap\":{\"one\":{\"name\":\"Map\",\"mapTag\":\"map\"}},\"arrayProperties\":[{\"name\":\"Array\",\"listTag\":\"array\"}],\"interfaceProperties\":[{\"name\":\"Interface\",\"listTag\":\"interface\"}],\"untouched\":{\"name\":\"Original\"}}";
+            var options = OnRamp.Utility.JsonSerializer.CreateOptions(typeof(ScopedEntityConfig));
+            var root = JsonSerializer.Deserialize<ScopedEntityConfig>(json, options)!;
+
+            Assert.That(root.Properties![0], Is.TypeOf<ListScopedPropertyConfig>());
+            Assert.That(root.Primary, Is.TypeOf<PrimaryScopedPropertyConfig>());
+            Assert.That(((PrimaryScopedPropertyConfig)root.Primary!).Nested, Is.TypeOf<PropertyConfig>());
+            Assert.That(root.PropertyMap!["one"], Is.TypeOf<MapScopedPropertyConfig>());
+            Assert.That(root.ArrayProperties![0], Is.TypeOf<ListScopedPropertyConfig>());
+            Assert.That(root.InterfaceProperties, Has.One.InstanceOf<ListScopedPropertyConfig>());
+            Assert.That(root.Untouched, Is.TypeOf<PropertyConfig>());
+
+            await root.PrepareAsync(root, root);
+            Assert.That(root.Primary!.Type, Is.EqualTo("string"));
+            Assert.That(root.Properties[0].Type, Is.EqualTo("datetime"));
+            Assert.That(root.Untouched!.Type, Is.EqualTo("string"));
+            Assert.That(root.PropertyMap["one"].Parent, Is.SameAs(root));
+
+            var serialized = JsonSerializer.Serialize(root, options);
+            var roundTrip = JsonSerializer.Deserialize<ScopedEntityConfig>(serialized, options)!;
+            Assert.That(((PrimaryScopedPropertyConfig)roundTrip.Primary!).PrimaryTag, Is.EqualTo("primary"));
+            Assert.That(((ListScopedPropertyConfig)roundTrip.Properties![0]).ListTag, Is.EqualTo("list"));
+            Assert.That(((MapScopedPropertyConfig)roundTrip.PropertyMap!["one"]).MapTag, Is.EqualTo("map"));
+            Assert.That(((ListScopedPropertyConfig)roundTrip.ArrayProperties![0]).ListTag, Is.EqualTo("array"));
+        }
+
+        /// <summary>
+        /// Verifies scoped mappings override global mappings, compose in chains, and remain local to the property.
+        /// </summary>
+        [Test]
+        public void PropertyScopedReplacementsComposeWithGlobalMappings()
+        {
+            const string json = "{\"name\":\"Person\",\"properties\":[{\"name\":\"List\"}],\"primary\":{\"name\":\"Primary\",\"primaryTag\":\"primary\",\"nested\":{\"name\":\"Nested\",\"globalTag\":\"nested\"}},\"propertyMap\":{\"one\":{\"name\":\"Map\",\"mapTag\":\"map\"}},\"arrayProperties\":[{\"name\":\"Array\",\"listTag\":\"array\"}],\"untouched\":{\"name\":\"Original\",\"globalTag\":\"global\"}}";
+            var options = OnRamp.Utility.JsonSerializer.CreateOptions(typeof(ScopedGlobalEntityConfig));
+            var root = JsonSerializer.Deserialize<ScopedGlobalEntityConfig>(json, options)!;
+
+            Assert.That(root.Properties![0], Is.TypeOf<AlternateListScopedPropertyConfig>());
+            Assert.That(root.Primary, Is.TypeOf<FinalPrimaryScopedPropertyConfig>());
+            Assert.That(((PrimaryScopedPropertyConfig)root.Primary!).Nested, Is.TypeOf<GlobalPropertyConfig>());
+            Assert.That(root.PropertyMap!["one"], Is.TypeOf<FinalMapScopedPropertyConfig>());
+            Assert.That(root.ArrayProperties![0], Is.TypeOf<ListScopedPropertyConfig>());
+            Assert.That(root.Untouched, Is.TypeOf<GlobalPropertyConfig>());
+
+            var serialized = JsonSerializer.Serialize(root, options);
+            var roundTrip = JsonSerializer.Deserialize<ScopedGlobalEntityConfig>(serialized, options)!;
+            Assert.That(((GlobalPropertyConfig)((PrimaryScopedPropertyConfig)roundTrip.Primary!).Nested!).GlobalTag, Is.EqualTo("nested"));
+            Assert.That(((GlobalPropertyConfig)roundTrip.Untouched!).GlobalTag, Is.EqualTo("global"));
+        }
+
+        /// <summary>
+        /// Verifies a scope can target a property on a nested replacement type.
+        /// </summary>
+        [Test]
+        public void PropertyScopedReplacementsApplyToNestedOwners()
+        {
+            const string json = "{\"name\":\"Person\",\"primary\":{\"name\":\"Primary\",\"nested\":{\"name\":\"Nested\",\"mapTag\":\"nested\"}},\"untouched\":{\"name\":\"Original\"}}";
+            var options = OnRamp.Utility.JsonSerializer.CreateOptions(typeof(NestedScopedEntityConfig));
+            var root = JsonSerializer.Deserialize<NestedScopedEntityConfig>(json, options)!;
+
+            var nested = ((PrimaryScopedPropertyConfig)root.Primary!).Nested;
+            Assert.That(nested, Is.TypeOf<MapScopedPropertyConfig>());
+            Assert.That(((MapScopedPropertyConfig)nested!).MapTag, Is.EqualTo("nested"));
+            Assert.That(root.Untouched, Is.TypeOf<PropertyConfig>());
+        }
+
+        /// <summary>
+        /// Verifies a scoped mapping can refine the result of a global replacement.
+        /// </summary>
+        [Test]
+        public void PropertyScopedReplacementsRefineGlobalResults()
+        {
+            const string json = "{\"name\":\"Person\",\"untouched\":{\"name\":\"Original\",\"globalTag\":\"global\"}}";
+            var options = OnRamp.Utility.JsonSerializer.CreateOptions(typeof(ScopedIntermediateEntityConfig));
+            var root = JsonSerializer.Deserialize<ScopedIntermediateEntityConfig>(json, options)!;
+
+            Assert.That(root.Untouched, Is.TypeOf<FinalGlobalPropertyConfig>());
+            Assert.That(((FinalGlobalPropertyConfig)root.Untouched!).GlobalTag, Is.EqualTo("global"));
+        }
+
+        /// <summary>
+        /// Verifies null scoped values and items retain standard JSON behavior.
+        /// </summary>
+        [Test]
+        public void PropertyScopedReplacementsPreserveNullValues()
+        {
+            const string json = "{\"name\":\"Person\",\"properties\":[null],\"primary\":null,\"propertyMap\":{\"one\":null},\"arrayProperties\":null}";
+            var options = OnRamp.Utility.JsonSerializer.CreateOptions(typeof(ScopedEntityConfig));
+            var root = JsonSerializer.Deserialize<ScopedEntityConfig>(json, options)!;
+
+            Assert.That(root.Properties![0], Is.Null);
+            Assert.That(root.Primary, Is.Null);
+            Assert.That(root.PropertyMap!["one"], Is.Null);
+            Assert.That(root.ArrayProperties, Is.Null);
+
+            var roundTrip = JsonSerializer.Deserialize<ScopedEntityConfig>(JsonSerializer.Serialize(root, options), options)!;
+            Assert.That(roundTrip.Properties![0], Is.Null);
+            Assert.That(roundTrip.PropertyMap!["one"], Is.Null);
+        }
+
+        /// <summary>
+        /// Verifies a custom collection converter cannot bypass scoped item replacement.
+        /// </summary>
+        [Test]
+        public void PropertyScopedReplacementsRejectCustomCollectionConverters()
+        {
+            var options = OnRamp.Utility.JsonSerializer.CreateOptions(typeof(ScopedEntityConfig));
+            options.Converters.Add(new CustomPropertyListConverter());
+
+            var error = Assert.Throws<InvalidOperationException>((System.Action)(() => JsonSerializer.Deserialize<ScopedEntityConfig>("{\"name\":\"Person\"}", options)));
+            Assert.That(error.Message, Does.Contain("Property 'Properties'").And.Contain("custom JSON converter"));
+        }
+
+        /// <summary>
+        /// Verifies a custom converter for collection items cannot bypass scoped replacement.
+        /// </summary>
+        [Test]
+        public void PropertyScopedReplacementsRejectCustomItemConverters()
+        {
+            var options = OnRamp.Utility.JsonSerializer.CreateOptions(typeof(CollectionOnlyScopedEntityConfig));
+            options.Converters.Add(new TestConfigConverter<PropertyConfig>());
+
+            var error = Assert.Throws<InvalidOperationException>((System.Action)(() => JsonSerializer.Deserialize<CollectionOnlyScopedEntityConfig>("{\"name\":\"Person\"}", options)));
+            Assert.That(error.Message, Does.Contain("Property 'Properties'").And.Contain("custom JSON converter"));
+        }
+
+        /// <summary>
+        /// Verifies a custom owner converter cannot bypass scoped property replacement.
+        /// </summary>
+        [Test]
+        public void PropertyScopedReplacementsRejectCustomOwnerConverters()
+        {
+            var options = OnRamp.Utility.JsonSerializer.CreateOptions(typeof(ScopedEntityConfig));
+            options.Converters.Insert(0, new TestConfigConverter<ScopedEntityConfig>());
+
+            var error = Assert.Throws<InvalidOperationException>((System.Action)(() => JsonSerializer.Deserialize<ScopedEntityConfig>("{\"name\":\"Person\"}", options)));
+            Assert.That(error.Message, Does.Contain("owner type").And.Contain("custom JSON converter"));
+        }
+
+        private sealed class CustomPropertyListConverter : JsonConverter<List<PropertyConfig>>
+        {
+            public override List<PropertyConfig> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+                throw new NotSupportedException();
+
+            public override void Write(Utf8JsonWriter writer, List<PropertyConfig> value, JsonSerializerOptions options) =>
+                throw new NotSupportedException();
+        }
+
+        /// <summary>
+        /// Verifies invalid or ambiguous scoped declarations fail when the replacement map is created.
+        /// </summary>
+        [TestCase(typeof(IncompletePropertyReplacementEntityConfig), "must specify both OwnerType and PropertyName")]
+        [TestCase(typeof(MissingPropertyReplacementOwnerEntityConfig), "must specify both OwnerType and PropertyName")]
+        [TestCase(typeof(InvalidPropertyReplacementOwnerEntityConfig), "owner type 'System.String' must derive from ConfigBase")]
+        [TestCase(typeof(MissingPropertyReplacementEntityConfig), "property named 'Missing'")]
+        [TestCase(typeof(UnnamedPropertyReplacementEntityConfig), "must have JsonPropertyNameAttribute")]
+        [TestCase(typeof(IgnoredPropertyReplacementEntityConfig), "cannot be ignored")]
+        [TestCase(typeof(ScalarPropertyReplacementEntityConfig), "must contain a ConfigBase type")]
+        [TestCase(typeof(IncompatiblePropertyReplacementEntityConfig), "not assignable from replacement source")]
+        [TestCase(typeof(ConflictingPropertyReplacementEntityConfig), "conflicting replacement types")]
+        [TestCase(typeof(ConverterPropertyReplacementEntityConfig), "custom JSON converter")]
+        [TestCase(typeof(ConverterOwnerReplacementEntityConfig), "cannot use a custom JSON converter")]
+        [TestCase(typeof(HiddenScopedEntityConfig), "property named 'Primary'")]
+        public void InvalidPropertyScopedReplacementsAreRejected(Type rootType, string expected)
+        {
+            var error = Assert.Throws<InvalidOperationException>((System.Action)(() => OnRamp.Utility.JsonSerializer.CreateOptions(rootType)));
+            Assert.That(error.Message, Does.Contain(expected));
+
+            var schemaError = Assert.Throws<InvalidOperationException>((System.Action)(() => ReferenceGenerationCases.Schema(rootType)));
+            Assert.That(schemaError.Message, Does.Contain(expected));
+
+            using var directory = new TestDirectory();
+            var markdownError = Assert.Throws<InvalidOperationException>((System.Action)(() => ReferenceGenerationCases.Markdown(rootType, directory.DirectoryPath)));
+            Assert.That(markdownError.Message, Does.Contain(expected));
+            Assert.That(System.IO.Directory.GetFiles(directory.DirectoryPath), Is.Empty);
         }
 
         /// <summary>

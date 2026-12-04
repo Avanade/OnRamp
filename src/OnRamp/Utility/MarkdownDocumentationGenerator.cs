@@ -99,7 +99,7 @@ namespace OnRamp.Utility
                 propertyData?.Invoke(pd);
 
                 pdlist.Add(pd);
-                properties.Add(pd, ReferenceGeneration.GetProperty(pd.Property!, pd.Psa, pd.Pcsa, pd.Pmsa, typeMap, (pd.HasDefaultValue, pd.DefaultValue)));
+                properties.Add(pd, ReferenceGeneration.GetProperty(type, pd.Property!, pd.Psa, pd.Pcsa, pd.Pmsa, typeMap, (pd.HasDefaultValue, pd.DefaultValue)));
             }
 
             var title = csa.Title;

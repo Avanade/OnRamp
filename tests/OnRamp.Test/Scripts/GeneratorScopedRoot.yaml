@@ -1,0 +1,3 @@
+configType: OnRamp.Test.Config.ScopedEntityConfig, OnRamp.Test
+generators:
+- { type: 'OnRamp.Test.Generators.EntityGenerator, OnRamp.Test', template: EntityExample.hbs, file: 'entity.txt' }

@@ -4,7 +4,6 @@ using OnRamp.Config;
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -111,7 +110,7 @@ namespace OnRamp.Utility
                 var pcsa = pi.GetCustomAttribute<CodeGenPropertyCollectionAttribute>();
                 var pmsa = pi.GetCustomAttribute<CodeGenPropertyMapAttribute>();
                 (psa, pcsa, pmsa) = propertyMetadata.Apply(pi, psa, pcsa, pmsa);
-                var property = ReferenceGeneration.GetProperty(pi, psa, pcsa, pmsa, typeMap, propertyMetadata.GetDefaultValue(pi));
+                var property = ReferenceGeneration.GetProperty(type, pi, psa, pcsa, pmsa, typeMap, propertyMetadata.GetDefaultValue(pi));
                 if (psa?.IsMandatory == true || pcsa?.IsMandatory == true || pmsa?.IsMandatory == true)
                     rqd.Add(name);
 
@@ -248,24 +247,6 @@ namespace OnRamp.Utility
             jtw.WriteStartObject();
             jtw.WriteString("$ref", ReferenceGeneration.GetReference(type));
             jtw.WriteEndObject();
-        }
-
-        /// <summary>
-        /// Gets the item type from an Array or ICollection{T}.
-        /// </summary>
-        internal static Type GetItemType(Type type)
-        {
-            if (type == typeof(string) || type.IsPrimitive || type.IsValueType)
-                throw new InvalidOperationException($"Type {type.Name} must be an Array or ICollection<T>.");
-
-            if (type.IsArray)
-                return type.GetElementType() ?? throw new InvalidOperationException($"Type {type.Name} is an Array but the Element Type is unable to be determined.");
-
-            var t = type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ICollection<>) ? type : type.GetInterfaces().FirstOrDefault(x => x.GetTypeInfo().IsGenericType && x.GetGenericTypeDefinition() == typeof(ICollection<>));
-            if (t != null)
-                return t.GetGenericArguments()[0];
-
-            throw new InvalidOperationException($"Type {type.Name} must be an Array or ICollection<T>.");
         }
 
         /// <summary>

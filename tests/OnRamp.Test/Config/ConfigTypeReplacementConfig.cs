@@ -1,5 +1,7 @@
 ﻿using OnRamp.Config;
+using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 
@@ -165,6 +167,233 @@ namespace OnRamp.Test.Config
 
     [CodeGenOverrideProperty(nameof(PropertyConfig.Name), DefaultValue = "Generated")]
     public class UniqueDefaultNamePropertyConfig : PropertyConfig
+    {
+    }
+
+    [CodeGenReplace(typeof(PropertyConfig), typeof(ListScopedPropertyConfig), OwnerType = typeof(ScopedEntityConfig), PropertyName = nameof(ScopedEntityConfig.Properties))]
+    [CodeGenReplace(typeof(PropertyConfig), typeof(PrimaryScopedPropertyConfig), OwnerType = typeof(ScopedEntityConfig), PropertyName = nameof(ScopedEntityConfig.Primary))]
+    [CodeGenReplace(typeof(PropertyConfig), typeof(MapScopedPropertyConfig), OwnerType = typeof(ScopedEntityConfig), PropertyName = nameof(ScopedEntityConfig.PropertyMap))]
+    [CodeGenReplace(typeof(PropertyConfig), typeof(ListScopedPropertyConfig), OwnerType = typeof(ScopedEntityConfig), PropertyName = nameof(ScopedEntityConfig.ArrayProperties))]
+    [CodeGenReplace(typeof(PropertyConfig), typeof(ListScopedPropertyConfig), OwnerType = typeof(ScopedEntityConfig), PropertyName = nameof(ScopedEntityConfig.InterfaceProperties))]
+    public class ScopedEntityConfig : EntityConfig
+    {
+        [JsonPropertyName("primary")]
+        [CodeGenProperty("Key")]
+        public PropertyConfig? Primary { get; set; }
+
+        [JsonPropertyName("propertyMap")]
+        [CodeGenPropertyMap("Collection")]
+        public Dictionary<string, PropertyConfig>? PropertyMap { get; set; }
+
+        [JsonPropertyName("arrayProperties")]
+        [CodeGenPropertyCollection("Collection")]
+        public PropertyConfig[]? ArrayProperties { get; set; }
+
+        [JsonPropertyName("interfaceProperties")]
+        [CodeGenPropertyCollection("Collection")]
+        public ICollection<PropertyConfig>? InterfaceProperties { get; set; }
+
+        [JsonPropertyName("untouched")]
+        [CodeGenProperty("Key")]
+        public PropertyConfig? Untouched { get; set; }
+
+        protected override async Task PrepareAsync()
+        {
+            await base.PrepareAsync().ConfigureAwait(false);
+            if (Primary != null)
+                await Primary.PrepareAsync(this, this).ConfigureAwait(false);
+            if (Untouched != null)
+                await Untouched.PrepareAsync(this, this).ConfigureAwait(false);
+            if (ArrayProperties != null)
+                foreach (var property in ArrayProperties)
+                    await property.PrepareAsync(this, this).ConfigureAwait(false);
+            if (InterfaceProperties != null)
+                foreach (var property in InterfaceProperties)
+                    await property.PrepareAsync(this, this).ConfigureAwait(false);
+            PropertyMap = await PrepareMapAsync(PropertyMap, nameof(PropertyMap)).ConfigureAwait(false);
+        }
+    }
+
+    [CodeGenReplace(typeof(PropertyConfig), typeof(ListScopedPropertyConfig), OwnerType = typeof(EntityConfig), PropertyName = nameof(EntityConfig.Properties))]
+    public class CollectionOnlyScopedEntityConfig : EntityConfig
+    {
+    }
+
+    [CodeGenClass("PrimaryProperty")]
+    public class PrimaryScopedPropertyConfig : PropertyConfig
+    {
+        [JsonPropertyName("primaryTag")]
+        [CodeGenProperty("Key")]
+        public string? PrimaryTag { get; set; }
+
+        [JsonPropertyName("nested")]
+        [CodeGenProperty("Key")]
+        public PropertyConfig? Nested { get; set; }
+    }
+
+    [CodeGenClass("ListProperty")]
+    [CodeGenOverrideProperty(nameof(PropertyConfig.Type), DefaultValue = "datetime", AppendOptions = new[] { "datetime" })]
+    public class ListScopedPropertyConfig : PropertyConfig
+    {
+        [JsonPropertyName("listTag")]
+        [CodeGenProperty("Key")]
+        public string? ListTag { get; set; }
+    }
+
+    [CodeGenClass("MapProperty")]
+    public class MapScopedPropertyConfig : PropertyConfig
+    {
+        [JsonPropertyName("mapTag")]
+        [CodeGenProperty("Key")]
+        public string? MapTag { get; set; }
+    }
+
+    [CodeGenClass("GlobalProperty")]
+    public class GlobalPropertyConfig : PropertyConfig
+    {
+        [JsonPropertyName("globalTag")]
+        [CodeGenProperty("Key")]
+        public string? GlobalTag { get; set; }
+    }
+
+    [CodeGenClass("FinalGlobalProperty")]
+    public class FinalGlobalPropertyConfig : GlobalPropertyConfig
+    {
+    }
+
+    [CodeGenClass("AlternateListProperty")]
+    public class AlternateListScopedPropertyConfig : PropertyConfig
+    {
+    }
+
+    [CodeGenClass("FinalPrimaryProperty")]
+    public class FinalPrimaryScopedPropertyConfig : PrimaryScopedPropertyConfig
+    {
+    }
+
+    [CodeGenClass("FinalMapProperty")]
+    public class FinalMapScopedPropertyConfig : MapScopedPropertyConfig
+    {
+    }
+
+    [CodeGenReplace(typeof(PropertyConfig), typeof(GlobalPropertyConfig))]
+    [CodeGenReplace(typeof(PrimaryScopedPropertyConfig), typeof(FinalPrimaryScopedPropertyConfig))]
+    [CodeGenReplace(typeof(PropertyConfig), typeof(AlternateListScopedPropertyConfig), OwnerType = typeof(ScopedGlobalEntityConfig), PropertyName = nameof(ScopedGlobalEntityConfig.Properties))]
+    [CodeGenReplace(typeof(MapScopedPropertyConfig), typeof(FinalMapScopedPropertyConfig), OwnerType = typeof(ScopedEntityConfig), PropertyName = nameof(ScopedEntityConfig.PropertyMap))]
+    public class ScopedGlobalEntityConfig : ScopedEntityConfig
+    {
+    }
+
+    [CodeGenReplace(typeof(PropertyConfig), typeof(MapScopedPropertyConfig), OwnerType = typeof(PrimaryScopedPropertyConfig), PropertyName = nameof(PrimaryScopedPropertyConfig.Nested))]
+    public class NestedScopedEntityConfig : ScopedEntityConfig
+    {
+    }
+
+    [CodeGenReplace(typeof(PropertyConfig), typeof(GlobalPropertyConfig))]
+    [CodeGenReplace(typeof(GlobalPropertyConfig), typeof(FinalGlobalPropertyConfig), OwnerType = typeof(ScopedEntityConfig), PropertyName = nameof(ScopedEntityConfig.Untouched))]
+    public class ScopedIntermediateEntityConfig : ScopedEntityConfig
+    {
+    }
+
+    public class HiddenScopedEntityConfig : ScopedEntityConfig
+    {
+        [JsonPropertyName("primary")]
+        [CodeGenProperty("Key")]
+        public new string? Primary { get; set; }
+    }
+
+    [CodeGenReplace(typeof(PropertyConfig), typeof(PrimaryScopedPropertyConfig), OwnerType = typeof(ScopedEntityConfig))]
+    public class IncompletePropertyReplacementEntityConfig : EntityConfig
+    {
+    }
+
+    [CodeGenReplace(typeof(PropertyConfig), typeof(PrimaryScopedPropertyConfig), PropertyName = nameof(EntityConfig.Properties))]
+    public class MissingPropertyReplacementOwnerEntityConfig : EntityConfig
+    {
+    }
+
+    [CodeGenReplace(typeof(PropertyConfig), typeof(PrimaryScopedPropertyConfig), OwnerType = typeof(string), PropertyName = "Length")]
+    public class InvalidPropertyReplacementOwnerEntityConfig : EntityConfig
+    {
+    }
+
+    [CodeGenReplace(typeof(PropertyConfig), typeof(PrimaryScopedPropertyConfig), OwnerType = typeof(ScopedEntityConfig), PropertyName = "Missing")]
+    public class MissingPropertyReplacementEntityConfig : EntityConfig
+    {
+    }
+
+    [CodeGenReplace(typeof(PropertyConfig), typeof(PrimaryScopedPropertyConfig), OwnerType = typeof(EntityConfig), PropertyName = nameof(EntityConfig.Name))]
+    public class ScalarPropertyReplacementEntityConfig : EntityConfig
+    {
+    }
+
+    [CodeGenReplace(typeof(EntityConfig), typeof(ScopedEntityConfig), OwnerType = typeof(EntityConfig), PropertyName = nameof(EntityConfig.Properties))]
+    public class IncompatiblePropertyReplacementEntityConfig : EntityConfig
+    {
+    }
+
+    [CodeGenReplace(typeof(PropertyConfig), typeof(PrimaryScopedPropertyConfig), OwnerType = typeof(ScopedEntityConfig), PropertyName = nameof(ScopedEntityConfig.Primary))]
+    [CodeGenReplace(typeof(PropertyConfig), typeof(MapScopedPropertyConfig), OwnerType = typeof(ScopedEntityConfig), PropertyName = nameof(ScopedEntityConfig.Primary))]
+    public class ConflictingPropertyReplacementEntityConfig : EntityConfig
+    {
+    }
+
+    public class ConverterScopedOwnerConfig : EntityConfig
+    {
+        [JsonPropertyName("converted")]
+        [CodeGenProperty("Key")]
+        [JsonConverter(typeof(TestConfigConverter<PropertyConfig>))]
+        public PropertyConfig? Converted { get; set; }
+    }
+
+    [CodeGenReplace(typeof(PropertyConfig), typeof(PrimaryScopedPropertyConfig), OwnerType = typeof(ConverterScopedOwnerConfig), PropertyName = nameof(ConverterScopedOwnerConfig.Converted))]
+    public class ConverterPropertyReplacementEntityConfig : EntityConfig
+    {
+    }
+
+    [JsonConverter(typeof(TestConfigConverter<AttributedScopedOwnerConfig>))]
+    public class AttributedScopedOwnerConfig : EntityConfig
+    {
+        [JsonPropertyName("primary")]
+        [CodeGenProperty("Key")]
+        public PropertyConfig? Primary { get; set; }
+    }
+
+    [CodeGenReplace(typeof(PropertyConfig), typeof(PrimaryScopedPropertyConfig), OwnerType = typeof(AttributedScopedOwnerConfig), PropertyName = nameof(AttributedScopedOwnerConfig.Primary))]
+    public class ConverterOwnerReplacementEntityConfig : EntityConfig
+    {
+    }
+
+    public class TestConfigConverter<T> : JsonConverter<T> where T : ConfigBase
+    {
+        public override T? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            throw new NotSupportedException();
+
+        public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) =>
+            throw new NotSupportedException();
+    }
+
+    public class UnnamedScopedOwnerConfig : EntityConfig
+    {
+        [CodeGenProperty("Key")]
+        public PropertyConfig? Unnamed { get; set; }
+    }
+
+    [CodeGenReplace(typeof(PropertyConfig), typeof(PrimaryScopedPropertyConfig), OwnerType = typeof(UnnamedScopedOwnerConfig), PropertyName = nameof(UnnamedScopedOwnerConfig.Unnamed))]
+    public class UnnamedPropertyReplacementEntityConfig : EntityConfig
+    {
+    }
+
+    public class IgnoredScopedOwnerConfig : EntityConfig
+    {
+        [JsonPropertyName("ignored")]
+        [JsonIgnore]
+        [CodeGenProperty("Key")]
+        public PropertyConfig? Ignored { get; set; }
+    }
+
+    [CodeGenReplace(typeof(PropertyConfig), typeof(PrimaryScopedPropertyConfig), OwnerType = typeof(IgnoredScopedOwnerConfig), PropertyName = nameof(IgnoredScopedOwnerConfig.Ignored))]
+    public class IgnoredPropertyReplacementEntityConfig : EntityConfig
     {
     }
 }

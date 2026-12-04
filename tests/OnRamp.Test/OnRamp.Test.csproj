@@ -47,6 +47,7 @@
     <EmbeddedResource Include="Scripts\GeneratorNotInherits.yaml" />
     <EmbeddedResource Include="Scripts\GeneratorDiffConfigType.yaml" />
     <EmbeddedResource Include="Scripts\GeneratorExtendedRoot.yaml" />
+    <EmbeddedResource Include="Scripts\GeneratorScopedRoot.yaml" />
     <EmbeddedResource Include="Scripts\GeneratorRuntimeParams.yaml" />
     <EmbeddedResource Include="Scripts\GeneratorTemplateDoesNotExist.yaml" />
     <EmbeddedResource Include="Scripts\GeneratorDoesNotExist.yaml" />

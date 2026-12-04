@@ -118,6 +118,26 @@ namespace OnRamp.Test
         }
 
         /// <summary>
+        /// Verifies documentation links and pages use the effective type for each scoped property.
+        /// </summary>
+        [Test]
+        public void GenerateMarkdownWithPropertyScopedReplacements()
+        {
+            InTemporaryDirectory(directory =>
+            {
+                MarkdownDocumentationGenerator.Generate<ScopedEntityConfig>(directory: directory);
+                var entity = File.ReadAllText(Path.Combine(directory, "Entity.md"));
+                Assert.That(entity, Does.Contain("[`ListProperty`](ListProperty.md)"));
+                Assert.That(entity, Does.Contain("[`PrimaryProperty`](PrimaryProperty.md)"));
+                Assert.That(entity, Does.Contain("[`MapProperty`](MapProperty.md)"));
+                Assert.That(entity, Does.Contain("[`Property`](Property.md)"));
+                Assert.That(File.ReadAllText(Path.Combine(directory, "PrimaryProperty.md")), Does.Contain("`primaryTag`"));
+                Assert.That(File.ReadAllText(Path.Combine(directory, "ListProperty.md")), Does.Contain("`listTag`"));
+                Assert.That(File.ReadAllText(Path.Combine(directory, "MapProperty.md")), Does.Contain("`mapTag`"));
+            });
+        }
+
+        /// <summary>
         /// Verifies appended options are included in Markdown and exposed to the property callback.
         /// </summary>
         [Test]

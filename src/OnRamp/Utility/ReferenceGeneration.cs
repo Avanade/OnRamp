@@ -3,7 +3,6 @@
 using OnRamp.Config;
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Linq;
 using System.Reflection;
 using System.Text.Json;
@@ -74,6 +73,7 @@ namespace OnRamp.Utility
 
                 names.Add(name, type);
                 types.Add(type);
+                typeMap.ValidatePropertyReplacements(type);
                 var propertyMetadata = ConfigPropertyMetadata.Resolve(type);
                 foreach (var pi in GetProperties(type).Where(p => p.GetCustomAttribute<JsonPropertyNameAttribute>() != null))
                 {
@@ -81,7 +81,7 @@ namespace OnRamp.Utility
                     var collection = pi.GetCustomAttribute<CodeGenPropertyCollectionAttribute>();
                     var map = pi.GetCustomAttribute<CodeGenPropertyMapAttribute>();
                     (scalar, collection, map) = propertyMetadata.Apply(pi, scalar, collection, map);
-                    var property = GetProperty(pi, scalar, collection, map, typeMap, propertyMetadata.GetDefaultValue(pi));
+                    var property = GetProperty(type, pi, scalar, collection, map, typeMap, propertyMetadata.GetDefaultValue(pi));
                     if (property.ChildType != null)
                         Visit(property.ChildType);
                 }
@@ -122,7 +122,7 @@ namespace OnRamp.Utility
         /// <summary>
         /// Validates and interprets property metadata, including scalar declarations and serialized defaults.
         /// </summary>
-        internal static Property GetProperty(PropertyInfo pi, CodeGenPropertyAttribute? scalar, CodeGenPropertyCollectionAttribute? collection, CodeGenPropertyMapAttribute? map, ConfigTypeMap? typeMap, (bool IsSpecified, object? Value) defaultValue)
+        internal static Property GetProperty(Type ownerType, PropertyInfo pi, CodeGenPropertyAttribute? scalar, CodeGenPropertyCollectionAttribute? collection, CodeGenPropertyMapAttribute? map, ConfigTypeMap? typeMap, (bool IsSpecified, object? Value) defaultValue)
         {
             var shapeCount = (scalar == null ? 0 : 1) + (collection == null ? 0 : 1) + (map == null ? 0 : 1);
             if (shapeCount == 0)
@@ -134,8 +134,8 @@ namespace OnRamp.Utility
             var shape = map != null ? Shape.Map : collection != null ? Shape.Sequence : Shape.Scalar;
             var type = shape switch
             {
-                Shape.Map => GetMapValueType(pi),
-                Shape.Sequence => GetItemType(pi),
+                Shape.Map => ConfigTypeMap.GetMapValueType(pi),
+                Shape.Sequence => ConfigTypeMap.GetItemType(pi),
                 _ => pi.PropertyType
             };
 
@@ -146,7 +146,7 @@ namespace OnRamp.Utility
                 if (!typeof(ConfigBase).IsAssignableFrom(type))
                     throw Error(pi, $"has unsupported map value type '{type.Name}'; map values must derive from ConfigBase.");
 
-                property.ChildType = typeMap?.Resolve(type) ?? type;
+                property.ChildType = typeMap?.ResolveProperty(ownerType, pi.Name, type) ?? type;
             }
             else
             {
@@ -156,7 +156,7 @@ namespace OnRamp.Utility
                     if (declared != null)
                         throw Error(pi, "cannot declare scalar JSON types for configuration objects or items.");
 
-                    property.ChildType = typeMap?.Resolve(type) ?? type;
+                    property.ChildType = typeMap?.ResolveProperty(ownerType, pi.Name, type) ?? type;
                 }
                 else if (declared != null)
                     property.JsonTypes = GetDeclaredTypes(pi, type, declared);
@@ -181,37 +181,6 @@ namespace OnRamp.Utility
             }
 
             return property;
-        }
-
-        /// <summary>
-        /// Gets the value type from a supported Dictionary&lt;string, T&gt; property.
-        /// </summary>
-        private static Type GetMapValueType(PropertyInfo pi)
-        {
-            var type = pi.PropertyType;
-            if (!type.IsGenericType || type.GetGenericTypeDefinition() != typeof(Dictionary<,>))
-                throw Error(pi, $"must be a Dictionary<string, TConfig>; type '{type.Name}' is not supported as a map.");
-
-            var arguments = type.GetGenericArguments();
-            if (arguments[0] != typeof(string))
-                throw Error(pi, $"has unsupported map key type '{arguments[0].Name}'; map keys must be strings.");
-
-            return arguments[1];
-        }
-
-        /// <summary>
-        /// Gets the collection item type with property-specific error context.
-        /// </summary>
-        private static Type GetItemType(PropertyInfo pi)
-        {
-            try
-            {
-                return JsonSchemaGenerator.GetItemType(pi.PropertyType);
-            }
-            catch (InvalidOperationException ex)
-            {
-                throw new InvalidOperationException($"Type '{pi.DeclaringType?.Name}' Property '{pi.Name}' must be an Array or ICollection<T>.", ex);
-            }
         }
 
         /// <summary>

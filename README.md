@@ -77,7 +77,7 @@ Attribute | Description
 [`CodeGenPropertyCollectionAttribute`](./src/OnRamp/Config/CodeGenPropertyCollectionAttribute.cs) | Defines validation (`IsMandatory`) and documentation for a collection property.
 [`CodeGenPropertyMapAttribute`](./src/OnRamp/Config/CodeGenPropertyMapAttribute.cs) | Defines mandatory and documentation metadata for a string-keyed map of configuration objects.
 [`CodeGenJsonType`](./src/OnRamp/Config/CodeGenJsonType.cs) | Defines explicit non-null scalar types for generated references through `CodeGenPropertyAttribute.JsonTypes` or `CodeGenPropertyCollectionAttribute.ItemJsonTypes`; does not change runtime validation.
-[`CodeGenReplaceAttribute`](./src/OnRamp/Config/CodeGenReplaceAttribute.cs) | Declares a derived configuration type to use in place of another configuration type throughout a root configuration graph.
+[`CodeGenReplaceAttribute`](./src/OnRamp/Config/CodeGenReplaceAttribute.cs) | Declares a derived configuration type to use throughout a root configuration graph or for a specific property.
 [`CodeGenOverridePropertyAttribute`](./src/OnRamp/Config/CodeGenOverridePropertyAttribute.cs) | Overrides documentation and validation metadata, or appends valid values to an existing string property's options, without redeclaring it.
 
 To add typed JSON properties to an existing nested configuration type without redeclaring the entire hierarchy, derive a replacement type and declare it on a derived root:
@@ -98,6 +98,26 @@ public class ExtendedEntityConfig : EntityConfig
 ```
 
 The replacement applies wherever `PropertyConfig` is referenced directly, in a collection, or in a map. Replacement declarations are gathered from the root type's class hierarchy; chained replacements resolve to the final derived type, and ambiguous sibling replacements are rejected. The root itself is selected by `configType` and cannot be replaced. `CodeGenerator` applies the mapping during deserialization, while `JsonSchemaGenerator.Generate<ExtendedEntityConfig>()` and `MarkdownDocumentationGenerator.Generate<ExtendedEntityConfig>()` use the same mapping for references. For direct deserialization, pass `OnRamp.Utility.JsonSerializer.CreateOptions(typeof(ExtendedEntityConfig))` as the `System.Text.Json` options.
+
+To replace a type only for one property, specify both its owning configuration type and its CLR property name on the root declaration:
+
+```csharp
+[CodeGenClass("DatabaseProperty")]
+public class DatabasePropertyConfig : PropertyConfig
+{
+    [JsonPropertyName("columnName")]
+    [CodeGenProperty("Key", Title = "The database column name.")]
+    public string? ColumnName { get; set; }
+}
+
+[CodeGenReplace(typeof(PropertyConfig), typeof(DatabasePropertyConfig),
+    OwnerType = typeof(EntityConfig), PropertyName = nameof(EntityConfig.Properties))]
+public class DatabaseEntityConfig : EntityConfig
+{
+}
+```
+
+The scope applies to the named property on the owner and its derived types, including a direct configuration object, collection items, or map values. It identifies an owner type and property, not a particular JSON path, so every instance of that owner uses the same mapping. A property-scoped mapping takes precedence over a root-wide mapping for the same source type; unscoped properties still use the root-wide mapping. A more-derived owner scope takes precedence over a base-owner scope for the same source, and replacements can be chained. Scoped properties must have a code-generation shape and `JsonPropertyName` attribute; they cannot be ignored or use a custom converter on the owner, property, property type, or child/item/value type. When different effective types coexist in generated references, give each a distinct `CodeGenClass` name so schema definitions and Markdown pages do not collide.
 
 `CodeGenOverrideProperty` changes existing metadata on a derived configuration type. It supports `Title`, `Description`, and `Markdown`, plus tri-state overrides for `IsMandatory`, `IsImportant`, and scalar-property `IsUnique`; `Unchanged` leaves the inherited value intact. `AppendOptions` extends an existing scalar property's allowed values without redeclaring it. The original options come first, followed by additions from base to derived types; duplicate additions are ignored using case-sensitive comparison. The named property must be a readable string with a non-empty `CodeGenPropertyAttribute.Options` list. `DefaultValue` replaces the property's declared [`DefaultValueAttribute`](https://learn.microsoft.com/dotnet/api/system.componentmodel.defaultvalueattribute) value, including by explicitly setting it to `null`. Defaults are applied to unset writable properties before validation; generated JSON Schema and Markdown use the same effective default. Overrides are applied base to derived, so a later replacement can refine or reverse an earlier override. Runtime validation, JSON Schema, Markdown output, and Markdown property callbacks all use the effective metadata.
 
