@@ -28,10 +28,12 @@ namespace OnRamp.Config
     /// <summary>
     /// Overrides documentation and validation metadata for an existing configuration property.
     /// </summary>
-    /// <remarks>Declarations are applied from base to derived configuration types. Null text values and <see cref="CodeGenBooleanOverride.Unchanged"/> retain the inherited metadata. Appended options follow inherited options and duplicate values are ignored.</remarks>
+    /// <remarks>Declarations are applied from base to derived configuration types. Null text values and <see cref="CodeGenBooleanOverride.Unchanged"/> retain the inherited metadata. Appended options follow inherited options and duplicate values are ignored. A supplied <see cref="DefaultValue"/> replaces the property's default, including when set to <see langword="null"/>.</remarks>
     [AttributeUsage(AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
     public sealed class CodeGenOverridePropertyAttribute : Attribute
     {
+        private object? _defaultValue;
+
         /// <summary>
         /// Initializes a metadata override for a configuration property.
         /// </summary>
@@ -83,5 +85,20 @@ namespace OnRamp.Config
         /// Gets or sets additional valid values for an existing scalar property's options.
         /// </summary>
         public string[]? AppendOptions { get; set; }
+
+        /// <summary>
+        /// Gets or sets the replacement default value, including an explicit null default.
+        /// </summary>
+        public object? DefaultValue
+        {
+            get => _defaultValue;
+            set
+            {
+                _defaultValue = value;
+                HasDefaultValue = true;
+            }
+        }
+
+        internal bool HasDefaultValue { get; private set; }
     }
 }

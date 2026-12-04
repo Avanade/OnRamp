@@ -81,7 +81,7 @@ namespace OnRamp.Utility
                     var collection = pi.GetCustomAttribute<CodeGenPropertyCollectionAttribute>();
                     var map = pi.GetCustomAttribute<CodeGenPropertyMapAttribute>();
                     (scalar, collection, map) = propertyMetadata.Apply(pi, scalar, collection, map);
-                    var property = GetProperty(pi, scalar, collection, map, typeMap);
+                    var property = GetProperty(pi, scalar, collection, map, typeMap, propertyMetadata.GetDefaultValue(pi));
                     if (property.ChildType != null)
                         Visit(property.ChildType);
                 }
@@ -122,7 +122,7 @@ namespace OnRamp.Utility
         /// <summary>
         /// Validates and interprets property metadata, including scalar declarations and serialized defaults.
         /// </summary>
-        internal static Property GetProperty(PropertyInfo pi, CodeGenPropertyAttribute? scalar, CodeGenPropertyCollectionAttribute? collection, CodeGenPropertyMapAttribute? map = null, ConfigTypeMap? typeMap = null)
+        internal static Property GetProperty(PropertyInfo pi, CodeGenPropertyAttribute? scalar, CodeGenPropertyCollectionAttribute? collection, CodeGenPropertyMapAttribute? map, ConfigTypeMap? typeMap, (bool IsSpecified, object? Value) defaultValue)
         {
             var shapeCount = (scalar == null ? 0 : 1) + (collection == null ? 0 : 1) + (map == null ? 0 : 1);
             if (shapeCount == 0)
@@ -168,8 +168,7 @@ namespace OnRamp.Utility
                     property.JsonTypes = [GetInferredType(pi)];
             }
 
-            var defaultValue = pi.GetCustomAttribute<DefaultValueAttribute>();
-            if (defaultValue != null)
+            if (defaultValue.IsSpecified)
             {
                 try
                 {

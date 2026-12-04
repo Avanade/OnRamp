@@ -171,6 +171,32 @@ namespace OnRamp.Test
         }
 
         /// <summary>
+        /// Verifies default overrides are exposed to callbacks and rendered with effective options.
+        /// </summary>
+        [Test]
+        public void GenerateMarkdownWithInheritedDefaultOverrides()
+        {
+            InTemporaryDirectory(directory =>
+            {
+                var hasDefault = false;
+                object defaultValue = null;
+                MarkdownDocumentationGenerator.Generate<DefaultOverrideEntityConfig>(directory: directory, propertyData: property =>
+                {
+                    if (property.Type == typeof(DefaultOverridePropertyConfig) && property.Name == "type")
+                    {
+                        hasDefault = property.HasDefaultValue;
+                        defaultValue = property.DefaultValue;
+                    }
+                });
+
+                Assert.That(hasDefault, Is.True);
+                Assert.That(defaultValue, Is.EqualTo("datetime"));
+                Assert.That(File.ReadAllText(Path.Combine(directory, "Property.md")),
+                    Does.Contain("Valid options are: `string`, `int`, `decimal`, `datetime`. Default: `\"datetime\"`."));
+            });
+        }
+
+        /// <summary>
         /// Verifies invalid append declarations fail reference generation before writing files.
         /// </summary>
         [TestCase(typeof(MissingOptionsEntityConfig), "property named 'Missing'")]

@@ -13,7 +13,7 @@ namespace OnRamp.Utility
     /// <summary>
     /// Represents a <c>Markdown</c> documentation file <see cref="Generate">generator</see>.
     /// </summary>
-    /// <remarks>Uses the <i>code-generation</i> attributes (<see cref="CodeGenClassAttribute"/>, <see cref="CodeGenCategoryAttribute"/>, <see cref="CodeGenPropertyAttribute"/>, <see cref="CodeGenPropertyCollectionAttribute"/> and <see cref="CodeGenPropertyMapAttribute"/>) and <see cref="System.ComponentModel.DefaultValueAttribute"/> as the documentation content source. Follows configuration objects, collections and maps once per type, including cycles, without constructing or preparing configurations.</remarks>
+    /// <remarks>Uses the <i>code-generation</i> attributes (<see cref="CodeGenClassAttribute"/>, <see cref="CodeGenCategoryAttribute"/>, <see cref="CodeGenPropertyAttribute"/>, <see cref="CodeGenPropertyCollectionAttribute"/>, <see cref="CodeGenPropertyMapAttribute"/> and <see cref="CodeGenOverridePropertyAttribute"/>) and <see cref="System.ComponentModel.DefaultValueAttribute"/> as the documentation content source. Follows configuration objects, collections and maps once per type, including cycles, without constructing or preparing configurations.</remarks>
     public static class MarkdownDocumentationGenerator
     {
         /// <summary>
@@ -84,6 +84,9 @@ namespace OnRamp.Utility
                 pd.Pcsa = pi.GetCustomAttribute<CodeGenPropertyCollectionAttribute>();
                 pd.Pmsa = pi.GetCustomAttribute<CodeGenPropertyMapAttribute>();
                 (pd.Psa, pd.Pcsa, pd.Pmsa) = propertyMetadata.Apply(pi, pd.Psa, pd.Pcsa, pd.Pmsa);
+                var defaultValue = propertyMetadata.GetDefaultValue(pi);
+                pd.HasDefaultValue = defaultValue.IsSpecified;
+                pd.DefaultValue = defaultValue.Value;
 
                 if (pd.Psa == null)
                 {
@@ -96,7 +99,7 @@ namespace OnRamp.Utility
                 propertyData?.Invoke(pd);
 
                 pdlist.Add(pd);
-                properties.Add(pd, ReferenceGeneration.GetProperty(pd.Property!, pd.Psa, pd.Pcsa, pd.Pmsa, typeMap));
+                properties.Add(pd, ReferenceGeneration.GetProperty(pd.Property!, pd.Psa, pd.Pcsa, pd.Pmsa, typeMap, (pd.HasDefaultValue, pd.DefaultValue)));
             }
 
             var title = csa.Title;
@@ -331,5 +334,15 @@ namespace OnRamp.Utility
         /// Gets or sets the map property metadata.
         /// </summary>
         public CodeGenPropertyMapAttribute? Pmsa { get; set; }
+
+        /// <summary>
+        /// Indicates whether the effective metadata declares a default value.
+        /// </summary>
+        public bool HasDefaultValue { get; set; }
+
+        /// <summary>
+        /// Gets or sets the effective default value, including null when explicitly declared.
+        /// </summary>
+        public object? DefaultValue { get; set; }
     }
 }

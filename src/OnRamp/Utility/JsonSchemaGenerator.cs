@@ -14,7 +14,7 @@ namespace OnRamp.Utility
     /// <summary>
     /// Represents a <c>JsonSchema</c> <see cref="Generate{T}(Stream, string?)">generator</see>.
     /// </summary>
-    /// <remarks>See <see href="https://json-schema.org/"/> and <see href="https://www.schemastore.org/json/"/>. Traverses configuration objects, collections and maps once per type, including cycles. Child references use draft-04-compatible <c>allOf</c> wrappers. Explicit scalar declarations and <see cref="System.ComponentModel.DefaultValueAttribute"/> affect references only; no configuration instances are constructed or prepared.</remarks>
+    /// <remarks>See <see href="https://json-schema.org/"/> and <see href="https://www.schemastore.org/json/"/>. Traverses configuration objects, collections and maps once per type, including cycles. Child references use draft-04-compatible <c>allOf</c> wrappers. Explicit scalar declarations, <see cref="System.ComponentModel.DefaultValueAttribute"/>, and <see cref="CodeGenOverridePropertyAttribute"/> affect generated references only; no configuration instances are constructed or prepared.</remarks>
     public static class JsonSchemaGenerator
     {
         /// <summary>
@@ -111,7 +111,7 @@ namespace OnRamp.Utility
                 var pcsa = pi.GetCustomAttribute<CodeGenPropertyCollectionAttribute>();
                 var pmsa = pi.GetCustomAttribute<CodeGenPropertyMapAttribute>();
                 (psa, pcsa, pmsa) = propertyMetadata.Apply(pi, psa, pcsa, pmsa);
-                var property = ReferenceGeneration.GetProperty(pi, psa, pcsa, pmsa, typeMap);
+                var property = ReferenceGeneration.GetProperty(pi, psa, pcsa, pmsa, typeMap, propertyMetadata.GetDefaultValue(pi));
                 if (psa?.IsMandatory == true || pcsa?.IsMandatory == true || pmsa?.IsMandatory == true)
                     rqd.Add(name);
 

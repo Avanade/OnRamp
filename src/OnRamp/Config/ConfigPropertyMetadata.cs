@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq;
 using System.Reflection;
 
@@ -15,6 +16,26 @@ namespace OnRamp.Config
         private readonly Dictionary<string, List<CodeGenOverridePropertyAttribute>> _overrides;
 
         private ConfigPropertyMetadata(Dictionary<string, List<CodeGenOverridePropertyAttribute>> overrides) => _overrides = overrides;
+
+        internal (bool IsSpecified, object? Value) GetDefaultValue(PropertyInfo property)
+        {
+            var declared = property.GetCustomAttribute<DefaultValueAttribute>();
+            var isSpecified = declared != null;
+            var value = declared?.Value;
+            if (_overrides.TryGetValue(property.Name, out var overrides))
+            {
+                foreach (var metadata in overrides)
+                {
+                    if (metadata.HasDefaultValue)
+                    {
+                        isSpecified = true;
+                        value = metadata.DefaultValue;
+                    }
+                }
+            }
+
+            return (isSpecified, value);
+        }
 
         internal static ConfigPropertyMetadata Resolve(Type configType)
         {

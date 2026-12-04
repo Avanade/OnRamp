@@ -137,6 +137,36 @@ namespace OnRamp.Test.Config
     public class NonUniqueNameEntityConfig : OptionalNameEntityConfig
     {
     }
+
+    [CodeGenOverrideProperty(nameof(PropertyConfig.Type), DefaultValue = "datetime", AppendOptions = new[] { "datetime" })]
+    public class DefaultOverridePropertyConfig : PropertyConfig
+    {
+    }
+
+    [CodeGenOverrideProperty(nameof(PropertyConfig.Type), DefaultValue = "unknown")]
+    public class InvalidDefaultOverridePropertyConfig : PropertyConfig
+    {
+    }
+
+    [CodeGenOverrideProperty(nameof(PropertyConfig.Type), DefaultValue = null)]
+    public class NullDefaultOverridePropertyConfig : PropertyConfig
+    {
+    }
+
+    [CodeGenReplace(typeof(PropertyConfig), typeof(DefaultOverridePropertyConfig))]
+    public class DefaultOverrideEntityConfig : EntityConfig
+    {
+    }
+
+    [CodeGenReplace(typeof(PropertyConfig), typeof(NullDefaultOverridePropertyConfig))]
+    public class NullDefaultOverrideEntityConfig : EntityConfig
+    {
+    }
+
+    [CodeGenOverrideProperty(nameof(PropertyConfig.Name), DefaultValue = "Generated")]
+    public class UniqueDefaultNamePropertyConfig : PropertyConfig
+    {
+    }
 }
 
 #nullable disable

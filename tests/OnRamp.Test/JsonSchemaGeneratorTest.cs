@@ -136,6 +136,23 @@ namespace OnRamp.Test
         }
 
         /// <summary>
+        /// Verifies default overrides affect the schema and combine with appended options.
+        /// </summary>
+        [Test]
+        public void GenerateSchemaWithInheritedDefaultOverrides()
+        {
+            using var document = JsonDocument.Parse(ReferenceGenerationCases.Schema(typeof(DefaultOverrideEntityConfig)));
+            var property = document.RootElement.GetProperty("definitions").GetProperty("Property").GetProperty("properties").GetProperty("type");
+            Assert.That(property.GetProperty("default").GetString(), Is.EqualTo("datetime"));
+            Assert.That(property.GetProperty("enum").EnumerateArray().Select(x => x.GetString()),
+                Is.EqualTo(new[] { "string", "int", "decimal", "datetime" }));
+
+            using var nullDefault = JsonDocument.Parse(ReferenceGenerationCases.Schema(typeof(NullDefaultOverrideEntityConfig)));
+            var nullDefaultProperty = nullDefault.RootElement.GetProperty("definitions").GetProperty("Property").GetProperty("properties").GetProperty("type");
+            Assert.That(nullDefaultProperty.GetProperty("default").ValueKind, Is.EqualTo(JsonValueKind.Null));
+        }
+
+        /// <summary>
         /// Verifies schema references use a replacement's explicit class identity.
         /// </summary>
         [Test]

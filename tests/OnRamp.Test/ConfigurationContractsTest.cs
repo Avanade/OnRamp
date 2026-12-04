@@ -315,6 +315,52 @@ namespace OnRamp.Test
         }
 
         /// <summary>
+        /// Verifies effective defaults are applied before validation and do not replace supplied values.
+        /// </summary>
+        [Test]
+        public async Task PropertyDefaultOverridesAreAppliedBeforeValidation()
+        {
+            var root = new EntityConfig { Name = "Person" };
+            var property = new DefaultOverridePropertyConfig { Name = "Id" };
+
+            await property.PrepareAsync(root, root);
+            Assert.That(property.Type, Is.EqualTo("datetime"));
+
+            property.Type = "int";
+            await property.PrepareAsync(root, root);
+            Assert.That(property.Type, Is.EqualTo("int"));
+
+            var invalid = new InvalidDefaultOverridePropertyConfig { Name = "Invalid" };
+            var ex = Assert.ThrowsAsync<CodeGenException>(asyncCode: () => invalid.PrepareAsync(root, root));
+            Assert.That(ex.Message, Does.Contain("Value 'unknown' is invalid"));
+            Assert.That(invalid.Type, Is.EqualTo("unknown"));
+
+            var nullDefault = new NullDefaultOverridePropertyConfig { Name = "Optional" };
+            await nullDefault.PrepareAsync(root, root);
+            Assert.That(nullDefault.Type, Is.Null);
+        }
+
+        /// <summary>
+        /// Verifies defaults are applied before collection uniqueness checks.
+        /// </summary>
+        [Test]
+        public void PropertyDefaultOverridesAreAppliedBeforeUniquenessChecks()
+        {
+            var root = new EntityConfig
+            {
+                Name = "Person",
+                Properties = new List<PropertyConfig>
+                {
+                    new UniqueDefaultNamePropertyConfig(),
+                    new UniqueDefaultNamePropertyConfig()
+                }
+            };
+
+            var ex = Assert.ThrowsAsync<CodeGenException>(asyncCode: () => root.PrepareAsync(root, root));
+            Assert.That(ex.Message, Does.Contain("Value 'Generated' is not unique."));
+        }
+
+        /// <summary>
         /// Verifies append declarations reject missing or unrestricted properties.
         /// </summary>
         [TestCase(typeof(MissingOptionsPropertyConfig), "property named 'Missing'")]

@@ -54,21 +54,44 @@ namespace OnRamp.Config
         /// </summary>
         /// <param name="root">The root <see cref="ConfigBase"/>.</param>
         /// <param name="parent">The parent <see cref="ConfigBase"/>.</param>
-        /// <remarks>Prior to <see cref="PrepareAsync(TRoot, TParent)"/> invocation all properties marked up with <see cref="CodeGenPropertyAttribute.IsMandatory"/> and/or <see cref="CodeGenPropertyAttribute.Options"/> are validated. Metadata overrides declared with <see cref="CodeGenOverridePropertyAttribute"/> apply to this validation.</remarks>
+        /// <remarks>Declared defaults are applied to unset writable properties before validation. Prior to the protected <see cref="PrepareAsync()"/> invocation, all properties marked up with <see cref="CodeGenPropertyAttribute.IsMandatory"/> and/or <see cref="CodeGenPropertyAttribute.Options"/> are validated. Metadata overrides declared with <see cref="CodeGenOverridePropertyAttribute"/> apply to defaults and validation.</remarks>
         public async Task PrepareAsync(TRoot root, TParent parent)
         {
             Root = root;
             Parent = parent;
-            CheckConfiguration();
+            var propertyMetadata = ConfigPropertyMetadata.Resolve(GetType());
+            ApplyDefaultValues(this, propertyMetadata);
+            CheckConfiguration(propertyMetadata);
             await PrepareAsync().ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Applieds the default value.
+        /// </summary>
+        private static void ApplyDefaultValues(ConfigBase config, ConfigPropertyMetadata propertyMetadata)
+        {
+            foreach (var pi in config.GetType().GetProperties())
+            {
+                if (pi.GetIndexParameters().Length != 0 || pi.SetMethod == null)
+                    continue;
+
+                var defaultValue = propertyMetadata.GetDefaultValue(pi);
+                if (!defaultValue.IsSpecified || defaultValue.Value == null || pi.GetValue(config) != null)
+                    continue;
+
+                var propertyType = Nullable.GetUnderlyingType(pi.PropertyType) ?? pi.PropertyType;
+                if (!propertyType.IsInstanceOfType(defaultValue.Value))
+                    throw new InvalidOperationException($"Type '{config.GetType().FullName}' Property '{pi.Name}' has a default value of type '{defaultValue.Value.GetType().FullName}' that is not assignable to '{pi.PropertyType.FullName}'.");
+
+                pi.SetValue(config, defaultValue.Value);
+            }
         }
 
         /// <summary>
         /// Check the configuration options.
         /// </summary>
-        private void CheckConfiguration()
+        private void CheckConfiguration(ConfigPropertyMetadata propertyMetadata)
         {
-            var propertyMetadata = ConfigPropertyMetadata.Resolve(GetType());
             foreach (var pi in GetType().GetProperties())
             {
                 var scalar = pi.GetCustomAttribute<CodeGenPropertyAttribute>();
@@ -111,6 +134,7 @@ namespace OnRamp.Config
             foreach (var entity in coll)
             {
                 var propertyMetadata = ConfigPropertyMetadata.Resolve(entity.GetType());
+                ApplyDefaultValues(entity, propertyMetadata);
                 foreach (var pi in entity.GetType().GetProperties())
                 {
                     var scalar = pi.GetCustomAttribute<CodeGenPropertyAttribute>();
@@ -167,6 +191,7 @@ namespace OnRamp.Config
 
                 entity.SetMapEntry(propertyName, key);
                 var propertyMetadata = ConfigPropertyMetadata.Resolve(entity.GetType());
+                ApplyDefaultValues(entity, propertyMetadata);
                 foreach (var pi in entity.GetType().GetProperties())
                 {
                     var scalar = pi.GetCustomAttribute<CodeGenPropertyAttribute>();
