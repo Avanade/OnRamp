@@ -2,6 +2,13 @@
 
 Represents the **NuGet** versions.
 
+## v2.5.0
+- *Enhancement:* Added root-declared `CodeGenReplaceAttribute` mappings to use derived configuration types throughout a configuration graph or for a specific owner property. JSON/YAML loading, JSON Schema and Markdown reference generation use the same effective types.
+- *Enhancement:* Added `CodeGenOverridePropertyAttribute` to override inherited property metadata and append allowed string options without redeclaring the property. Runtime validation, schema and documentation use the effective metadata.
+- *Enhancement:* Declared `DefaultValueAttribute` values and default overrides are applied to unset writable properties before validation and custom preparation, as well as being included in generated references. **Compatibility:** previously, declared defaults affected references only; existing configurations with unset writable properties may now receive those defaults.
+- *Enhancement:* Scripts targeting a derived configuration root can inherit scripts targeting the same root or a base root, enabling reuse of base generators.
+- *Enhancement:* Added the opt-in `PrepareChildAsync` helper for added child configurations, including root/parent context and protection against duplicate helper preparation in the same pass.
+
 ## v2.4.0
 - *Enhancement:* Added explicitly invoked `ConfigBase.RequireText` and `ConfigBase.RejectUnknownProperties` instance guards with qualified diagnostics. Existing mandatory, options, and extension-property behavior is unchanged.
 - *Enhancement:* Added `ConfigBase.DefaultWhereNull(long?, Func<long?>)` with the existing lazy factory semantics.

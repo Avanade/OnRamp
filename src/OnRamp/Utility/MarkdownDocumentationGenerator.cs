@@ -13,7 +13,7 @@ namespace OnRamp.Utility
     /// <summary>
     /// Represents a <c>Markdown</c> documentation file <see cref="Generate">generator</see>.
     /// </summary>
-    /// <remarks>Uses the <i>code-generation</i> attributes (<see cref="CodeGenClassAttribute"/>, <see cref="CodeGenCategoryAttribute"/>, <see cref="CodeGenPropertyAttribute"/>, <see cref="CodeGenPropertyCollectionAttribute"/> and <see cref="CodeGenPropertyMapAttribute"/>) and <see cref="System.ComponentModel.DefaultValueAttribute"/> as the documentation content source. Follows configuration objects, collections and maps once per type, including cycles, without constructing or preparing configurations.</remarks>
+    /// <remarks>Uses the <i>code-generation</i> attributes (<see cref="CodeGenClassAttribute"/>, <see cref="CodeGenCategoryAttribute"/>, <see cref="CodeGenPropertyAttribute"/>, <see cref="CodeGenPropertyCollectionAttribute"/>, <see cref="CodeGenPropertyMapAttribute"/> and <see cref="CodeGenOverridePropertyAttribute"/>) and <see cref="System.ComponentModel.DefaultValueAttribute"/> as the documentation content source. Follows configuration objects, collections and maps once per type, including cycles, without constructing or preparing configurations.</remarks>
     public static class MarkdownDocumentationGenerator
     {
         /// <summary>
@@ -29,9 +29,10 @@ namespace OnRamp.Utility
         /// <param name="fileCreation">The action invoked once per generated page to optionally perform other work, such as logging, on file create.</param>
         public static void Generate<T>(Func<Type, CodeGenClassAttribute, string>? createFileName = null, string? directory = null, bool includeExample = true, bool addBreaksBetweenSections = false, string? tableTitleTextSplitHtml = "<br/>&dagger; ", Action<MarkdownDocumentationGeneratorPropertyData>? propertyData = null, Action<string>? fileCreation = null) where T : ConfigBase, IRootConfig
         {
-            ReferenceGeneration.FindTypes(typeof(T));
+            var typeMap = ConfigTypeMap.Create(typeof(T));
+            ReferenceGeneration.FindTypes(typeof(T), typeMap);
             var fileNames = new Dictionary<Type, string>();
-            WriteObject(typeof(T), GetFileName, directory ?? Environment.CurrentDirectory, includeExample, addBreaksBetweenSections, tableTitleTextSplitHtml, propertyData, fileCreation, new HashSet<Type>());
+            WriteObject(typeof(T), typeMap, GetFileName, directory ?? Environment.CurrentDirectory, includeExample, addBreaksBetweenSections, tableTitleTextSplitHtml, propertyData, fileCreation, new HashSet<Type>());
 
             string GetFileName(Type type, CodeGenClassAttribute csa)
             {
@@ -51,7 +52,7 @@ namespace OnRamp.Utility
         /// <summary>
         /// Writes the markdown for the object.
         /// </summary>
-        private static void WriteObject(Type type, Func<Type, CodeGenClassAttribute, string> createFileName, string directory, bool includeExample, bool addBreaksBetweenSections, string? tableTitleTextSplitHtml, Action<MarkdownDocumentationGeneratorPropertyData>? propertyData, Action<string>? fileCreation, HashSet<Type> visited)
+        private static void WriteObject(Type type, ConfigTypeMap typeMap, Func<Type, CodeGenClassAttribute, string> createFileName, string directory, bool includeExample, bool addBreaksBetweenSections, string? tableTitleTextSplitHtml, Action<MarkdownDocumentationGeneratorPropertyData>? propertyData, Action<string>? fileCreation, HashSet<Type> visited)
         {
             if (!visited.Add(type))
                 return;
@@ -65,7 +66,8 @@ namespace OnRamp.Utility
             // Get all the properties prior to write.
             var pdlist = new List<MarkdownDocumentationGeneratorPropertyData>();
             var properties = new Dictionary<MarkdownDocumentationGeneratorPropertyData, ReferenceGeneration.Property>();
-            foreach (var pi in type.GetProperties())
+            var propertyMetadata = ConfigPropertyMetadata.Resolve(type);
+            foreach (var pi in ReferenceGeneration.GetProperties(type))
             {
                 var jpa = pi.GetCustomAttribute<JsonPropertyNameAttribute>();
                 if (jpa == null)
@@ -79,11 +81,15 @@ namespace OnRamp.Utility
                     Property = pi,
                     Psa = pi.GetCustomAttribute<CodeGenPropertyAttribute>()
                 };
+                pd.Pcsa = pi.GetCustomAttribute<CodeGenPropertyCollectionAttribute>();
+                pd.Pmsa = pi.GetCustomAttribute<CodeGenPropertyMapAttribute>();
+                (pd.Psa, pd.Pcsa, pd.Pmsa) = propertyMetadata.Apply(pi, pd.Psa, pd.Pcsa, pd.Pmsa);
+                var defaultValue = propertyMetadata.GetDefaultValue(pi);
+                pd.HasDefaultValue = defaultValue.IsSpecified;
+                pd.DefaultValue = defaultValue.Value;
 
                 if (pd.Psa == null)
                 {
-                    pd.Pcsa = pi.GetCustomAttribute<CodeGenPropertyCollectionAttribute>();
-                    pd.Pmsa = pi.GetCustomAttribute<CodeGenPropertyMapAttribute>();
                     pd.Category = pd.Pcsa?.Category ?? pd.Pmsa?.Category
                         ?? throw new InvalidOperationException($"Type '{type.Name}' Property '{pi.Name}' does not have a required property shape attribute.");
                 }
@@ -93,7 +99,7 @@ namespace OnRamp.Utility
                 propertyData?.Invoke(pd);
 
                 pdlist.Add(pd);
-                properties.Add(pd, ReferenceGeneration.GetProperty(pd.Property!, pd.Psa, pd.Pcsa, pd.Pmsa));
+                properties.Add(pd, ReferenceGeneration.GetProperty(type, pd.Property!, pd.Psa, pd.Pcsa, pd.Pmsa, typeMap, (pd.HasDefaultValue, pd.DefaultValue)));
             }
 
             var title = csa.Title;
@@ -229,7 +235,7 @@ namespace OnRamp.Utility
             {
                 var childType = properties[p].ChildType;
                 if (childType != null)
-                    WriteObject(childType, createFileName, directory, includeExample, addBreaksBetweenSections, tableTitleTextSplitHtml, propertyData, fileCreation, visited);
+                    WriteObject(childType, typeMap, createFileName, directory, includeExample, addBreaksBetweenSections, tableTitleTextSplitHtml, propertyData, fileCreation, visited);
             }
         }
 
@@ -328,5 +334,15 @@ namespace OnRamp.Utility
         /// Gets or sets the map property metadata.
         /// </summary>
         public CodeGenPropertyMapAttribute? Pmsa { get; set; }
+
+        /// <summary>
+        /// Indicates whether the effective metadata declares a default value.
+        /// </summary>
+        public bool HasDefaultValue { get; set; }
+
+        /// <summary>
+        /// Gets or sets the effective default value, including null when explicitly declared.
+        /// </summary>
+        public object? DefaultValue { get; set; }
     }
 }

@@ -22,6 +22,8 @@
     <None Remove="Scripts\GeneratorTemplateDoesNotExist.yaml" />
     <None Remove="Scripts\InheritsDiffConfigType.yaml" />
     <None Remove="Scripts\InheritsDiffConfigType2.yaml" />
+    <None Remove="Scripts\InheritsExtendedConfigType.yaml" />
+    <None Remove="Scripts\InheritsBaseFromExtendedConfigType.yaml" />
     <None Remove="Scripts\InheritsSameConfigType.yaml" />
     <None Remove="Scripts\InheritsSameConfigType2.yaml" />
     <None Remove="Scripts\InvalidConfigType.yaml" />
@@ -44,6 +46,8 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Scripts\GeneratorNotInherits.yaml" />
     <EmbeddedResource Include="Scripts\GeneratorDiffConfigType.yaml" />
+    <EmbeddedResource Include="Scripts\GeneratorExtendedRoot.yaml" />
+    <EmbeddedResource Include="Scripts\GeneratorScopedRoot.yaml" />
     <EmbeddedResource Include="Scripts\GeneratorRuntimeParams.yaml" />
     <EmbeddedResource Include="Scripts\GeneratorTemplateDoesNotExist.yaml" />
     <EmbeddedResource Include="Scripts\GeneratorDoesNotExist.yaml" />
@@ -51,6 +55,8 @@
     <EmbeddedResource Include="Scripts\InheritsSameConfigType.yaml" />
     <EmbeddedResource Include="Scripts\InheritsDiffConfigType2.yaml" />
     <EmbeddedResource Include="Scripts\InheritsDiffConfigType.yaml" />
+    <EmbeddedResource Include="Scripts\InheritsExtendedConfigType.yaml" />
+    <EmbeddedResource Include="Scripts\InheritsBaseFromExtendedConfigType.yaml" />
     <EmbeddedResource Include="Scripts\EditorTypeNotFound.yaml" />
     <EmbeddedResource Include="Scripts\EditorInvalidType.yaml" />
     <EmbeddedResource Include="Scripts\InvalidEmptyConfigType.yaml" />

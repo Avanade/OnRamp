@@ -84,6 +84,125 @@ namespace OnRamp.Test
         }
 
         /// <summary>
+        /// Verifies schema traversal follows the final type in a chained replacement.
+        /// </summary>
+        [Test]
+        public void GenerateSchemaForChainedReplacement()
+        {
+            using var document = JsonDocument.Parse(ReferenceGenerationCases.Schema(typeof(FinalEntityConfig)));
+            var properties = document.RootElement.GetProperty("definitions").GetProperty("Property").GetProperty("properties");
+            Assert.That(properties.GetProperty("sqlName").GetProperty("type").GetString(), Is.EqualTo("string"));
+            Assert.That(properties.GetProperty("dbType").GetProperty("type").GetString(), Is.EqualTo("string"));
+        }
+
+        /// <summary>
+        /// Verifies each property references its effective scoped or global configuration type.
+        /// </summary>
+        [Test]
+        public void GenerateSchemaWithPropertyScopedReplacements()
+        {
+            using var document = JsonDocument.Parse(ReferenceGenerationCases.Schema(typeof(ScopedEntityConfig)));
+            var definitions = document.RootElement.GetProperty("definitions");
+            var properties = definitions.GetProperty("Entity").GetProperty("properties");
+            Assert.That(properties.GetProperty("properties").GetProperty("items").GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/ListProperty"));
+            Assert.That(properties.GetProperty("primary").GetProperty("allOf")[0].GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/PrimaryProperty"));
+            Assert.That(properties.GetProperty("propertyMap").GetProperty("additionalProperties").GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/MapProperty"));
+            Assert.That(properties.GetProperty("arrayProperties").GetProperty("items").GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/ListProperty"));
+            Assert.That(properties.GetProperty("interfaceProperties").GetProperty("items").GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/ListProperty"));
+            Assert.That(properties.GetProperty("untouched").GetProperty("allOf")[0].GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/Property"));
+            Assert.That(definitions.GetProperty("PrimaryProperty").GetProperty("properties").GetProperty("nested").GetProperty("allOf")[0].GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/Property"));
+            var listType = definitions.GetProperty("ListProperty").GetProperty("properties").GetProperty("type");
+            Assert.That(listType.GetProperty("default").GetString(), Is.EqualTo("datetime"));
+            Assert.That(listType.GetProperty("enum").EnumerateArray().Select(x => x.GetString()), Does.Contain("datetime"));
+
+            using var chained = JsonDocument.Parse(ReferenceGenerationCases.Schema(typeof(ScopedGlobalEntityConfig)));
+            var chainedProperties = chained.RootElement.GetProperty("definitions").GetProperty("Entity").GetProperty("properties");
+            Assert.That(chainedProperties.GetProperty("properties").GetProperty("items").GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/AlternateListProperty"));
+            Assert.That(chainedProperties.GetProperty("primary").GetProperty("allOf")[0].GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/FinalPrimaryProperty"));
+            Assert.That(chainedProperties.GetProperty("propertyMap").GetProperty("additionalProperties").GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/FinalMapProperty"));
+            Assert.That(chainedProperties.GetProperty("untouched").GetProperty("allOf")[0].GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/GlobalProperty"));
+
+            using var nested = JsonDocument.Parse(ReferenceGenerationCases.Schema(typeof(NestedScopedEntityConfig)));
+            var nestedProperty = nested.RootElement.GetProperty("definitions").GetProperty("PrimaryProperty").GetProperty("properties").GetProperty("nested");
+            Assert.That(nestedProperty.GetProperty("allOf")[0].GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/MapProperty"));
+
+            using var intermediate = JsonDocument.Parse(ReferenceGenerationCases.Schema(typeof(ScopedIntermediateEntityConfig)));
+            var intermediateProperty = intermediate.RootElement.GetProperty("definitions").GetProperty("Entity").GetProperty("properties").GetProperty("untouched");
+            Assert.That(intermediateProperty.GetProperty("allOf")[0].GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/FinalGlobalProperty"));
+        }
+
+        /// <summary>
+        /// Verifies schemas contain the inherited and appended options for each effective type.
+        /// </summary>
+        [Test]
+        public void GenerateSchemaWithAppendedOptions()
+        {
+            Assert.That(Options(typeof(EntityConfig)), Is.EqualTo(new[] { "string", "int", "decimal" }));
+            Assert.That(Options(typeof(ExtendedEntityConfig)), Is.EqualTo(new[] { "string", "int", "decimal", "datetime" }));
+            Assert.That(Options(typeof(FinalEntityConfig)), Is.EqualTo(new[] { "string", "int", "decimal", "datetime", "guid" }));
+            Assert.That(Options(typeof(VirtualOptionsEntityConfig)), Is.EqualTo(new[] { "string", "int", "decimal", "datetime" }));
+
+            using var extendedDocument = JsonDocument.Parse(ReferenceGenerationCases.Schema(typeof(ExtendedEntityConfig)));
+            var extendedType = extendedDocument.RootElement.GetProperty("definitions").GetProperty("Property").GetProperty("properties").GetProperty("type");
+            Assert.That(extendedType.GetProperty("description").GetString(), Is.EqualTo("Extended database type."));
+
+            static string[] Options(Type rootType)
+            {
+                using var document = JsonDocument.Parse(ReferenceGenerationCases.Schema(rootType));
+                return document.RootElement.GetProperty("definitions").GetProperty("Property").GetProperty("properties")
+                    .GetProperty("type").GetProperty("enum").EnumerateArray().Select(x => x.GetString()).ToArray();
+            }
+        }
+
+        /// <summary>
+        /// Verifies replacement metadata overrides affect schema descriptions and required properties.
+        /// </summary>
+        [Test]
+        public void GenerateSchemaWithInheritedPropertyMetadataOverrides()
+        {
+            using var optional = JsonDocument.Parse(ReferenceGenerationCases.Schema(typeof(OptionalNameEntityConfig)));
+            var optionalProperty = optional.RootElement.GetProperty("definitions").GetProperty("Property");
+            Assert.That(optionalProperty.GetProperty("properties").GetProperty("name").GetProperty("description").GetString(), Is.EqualTo("An optional property name."));
+            Assert.That(optionalProperty.TryGetProperty("required", out _), Is.False);
+
+            using var required = JsonDocument.Parse(ReferenceGenerationCases.Schema(typeof(RequiredNameEntityConfig)));
+            var requiredProperty = required.RootElement.GetProperty("definitions").GetProperty("Property");
+            Assert.That(requiredProperty.GetProperty("properties").GetProperty("name").GetProperty("description").GetString(), Is.EqualTo("A required property name."));
+            Assert.That(requiredProperty.GetProperty("required").EnumerateArray().Select(x => x.GetString()), Is.EqualTo(new[] { "name" }));
+        }
+
+        /// <summary>
+        /// Verifies default overrides affect the schema and combine with appended options.
+        /// </summary>
+        [Test]
+        public void GenerateSchemaWithInheritedDefaultOverrides()
+        {
+            using var document = JsonDocument.Parse(ReferenceGenerationCases.Schema(typeof(DefaultOverrideEntityConfig)));
+            var property = document.RootElement.GetProperty("definitions").GetProperty("Property").GetProperty("properties").GetProperty("type");
+            Assert.That(property.GetProperty("default").GetString(), Is.EqualTo("datetime"));
+            Assert.That(property.GetProperty("enum").EnumerateArray().Select(x => x.GetString()),
+                Is.EqualTo(new[] { "string", "int", "decimal", "datetime" }));
+
+            using var nullDefault = JsonDocument.Parse(ReferenceGenerationCases.Schema(typeof(NullDefaultOverrideEntityConfig)));
+            var nullDefaultProperty = nullDefault.RootElement.GetProperty("definitions").GetProperty("Property").GetProperty("properties").GetProperty("type");
+            Assert.That(nullDefaultProperty.GetProperty("default").ValueKind, Is.EqualTo(JsonValueKind.Null));
+        }
+
+        /// <summary>
+        /// Verifies schema references use a replacement's explicit class identity.
+        /// </summary>
+        [Test]
+        public void GenerateSchemaUsesReplacementClassIdentity()
+        {
+            using var document = JsonDocument.Parse(ReferenceGenerationCases.Schema(typeof(NamedReplacementEntityConfig)));
+            var definitions = document.RootElement.GetProperty("definitions");
+            var property = definitions.GetProperty("Entity").GetProperty("properties").GetProperty("properties").GetProperty("items");
+            Assert.That(property.GetProperty("$ref").GetString(), Is.EqualTo("#/definitions/DatabaseProperty"));
+            Assert.That(definitions.TryGetProperty("Property", out _), Is.False);
+            Assert.That(definitions.GetProperty("DatabaseProperty").GetProperty("properties").TryGetProperty("dbType", out _), Is.True);
+        }
+
+        /// <summary>
         /// Verifies mandatory collections require presence without changing nullability or array constraints.
         /// </summary>
         [Test]

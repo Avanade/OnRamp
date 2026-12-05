@@ -1,0 +1,2 @@
+configType: OnRamp.Test.Config.EntityConfig, OnRamp.Test
+inherits: [ GeneratorExtendedRoot.yaml ]
