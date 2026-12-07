@@ -291,6 +291,10 @@ Property | Description
 `editorType` | The .NET `Type` name (as used by [`Type.GetType`](https://docs.microsoft.com/en-us/dotnet/api/system.type.gettype#System_Type_GetType_System_String_)) that provides an opportunity to modify the loaded configuration. The `Type` must implement [`IConfigEditor`](./src/OnRamp/Config/IConfigEditor.cs). This enables runtime changes to configuration where access to the underlying source code for the configuration is unavailable; see [Personalization](#Personalization).
 `generators` | A collection of none of more scripted generators.
 
+For each script filename candidate, OnRamp probes the specified file path, then `{directory}/Scripts/{name}`, then embedded resources in the supplied assembly order, and finally OnRamp's own assembly. A local `Scripts/{name}` therefore takes precedence over every assembly, including an extension assembly. When no extension is supplied, the exact name is tried first, then `.yaml`, `.yml`, `.json`, and `.jsn` in that order; each candidate is checked across the sources before trying the next extension.
+
+An `inherits` entry with the same logical name as its declaring script continues probing **after** the declaring source. For example, an extension assembly's `Scripts/Database.yaml` can specify `inherits: [ Database.yaml ]` to inherit the next assembly's copy; chains across multiple sources are supported. Logical-name comparison is case-insensitive (file-system lookup still follows the file system's case rules), and `Database` matches `Database.yaml` through extension probing. An unqualified name is compared with the declaring script's filename; qualified names are compared as paths. Different-name inheritance starts at the beginning of the probe order. Inherited generators are inserted before the declaring script's generators. If no later source supplies a same-name parent, or an inheritance cycle is encountered, OnRamp throws a `CodeGenException`.
+
 <br/>
 
 #### Generators
@@ -519,7 +523,7 @@ var generator = await CodeGenerator.CreateAsync(args);
 await generator.GenerateAsync();
 ```
 
-For scripts and templates, OnRamp checks the specified file and its content folder on disk first, then embedded resources in the supplied assembly order. Place embedded scripts and templates under `Scripts` and `Templates`, respectively. An extension resource with the same name can override the base resource; otherwise lookup continues to the base assembly. Use a distinct name for an inheriting script so it does not inherit itself.
+Place embedded scripts and templates under `Scripts` and `Templates`, respectively. An extension can instead name its script `DatabaseEntity.yaml` and specify `inherits: [ DatabaseEntity.yaml ]` to inherit the next copy from the base assembly. Local files take precedence, so check for a local `Scripts/DatabaseEntity.yaml` if a different override loads than expected. See [Scripts](#scripts) for the full probe and inheritance rules.
 
 Generate references from the derived root to include its effective replacement types and metadata:
 

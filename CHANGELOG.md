@@ -7,6 +7,8 @@ Represents the **NuGet** versions.
 - *Enhancement:* Added `CodeGenOverridePropertyAttribute` to override inherited property metadata and append allowed string options without redeclaring the property. Runtime validation, schema and documentation use the effective metadata.
 - *Enhancement:* Declared `DefaultValueAttribute` values and default overrides are applied to unset writable properties before validation and custom preparation, as well as being included in generated references. **Compatibility:** previously, declared defaults affected references only; existing configurations with unset writable properties may now receive those defaults.
 - *Enhancement:* Scripts targeting a derived configuration root can inherit scripts targeting the same root or a base root, enabling reuse of base generators.
+- *Enhancement:* Same-name script inheritance continues from the next lookup source, enabling local and assembly-embedded overrides to extend the original script.
+- *Fixed:* Script inheritance cycles and same-name inheritance without a later source now produce clear errors instead of unbounded recursion.
 - *Enhancement:* Added the opt-in `PrepareChildAsync` helper for added child configurations, including root/parent context and protection against duplicate helper preparation in the same pass.
 
 ## v2.4.0

@@ -49,24 +49,31 @@ namespace OnRamp
         /// </summary>
         private static async Task<CodeGenScript> LoadScriptsAsync(ICodeGeneratorArgs args)
         {
-            var r = StreamLocator.GetScriptStreamReader(args.ScriptFileName ?? throw new CodeGenException("Script file name must be specified."), [.. args.Assemblies], StreamLocator.YamlJsonExtensions);
+            var r = StreamLocator.GetScriptStreamReaderWithSource(args.ScriptFileName ?? throw new CodeGenException("Script file name must be specified."), [.. args.Assemblies]);
             using var s = r.StreamReader ?? throw new CodeGenException($"Script '{args.ScriptFileName}' does not exist.");
             args.ScriptFileName = r.FileName;
-            return await LoadScriptStreamAsync(args, null, args.ScriptFileName, s).ConfigureAwait(false);
+            return await LoadScriptStreamAsync(args, null, args.ScriptFileName, r.FileName, s, r.Source!, []).ConfigureAwait(false);
         }
 
         /// <summary>
         /// Load/parse the script configuration from the stream.
         /// </summary>
-        private static async Task<CodeGenScript> LoadScriptStreamAsync(ICodeGeneratorArgs args, CodeGenScript? rootScript, string scriptFileName, TextReader scriptReader)
+        private static async Task<CodeGenScript> LoadScriptStreamAsync(ICodeGeneratorArgs args, CodeGenScript? rootScript, string scriptFileName, string resolvedFileName, TextReader scriptReader, StreamLocator.StreamSource source, List<(StreamLocator.StreamSource Source, string Name)> activeScripts)
         {
+            var addedToPath = false;
             try
             {
+                if (activeScripts.Any(active => active.Source.HasSameIdentity(source)))
+                    throw new CodeGenException($"Script inheritance cycle detected: {string.Join(" -> ", activeScripts.Select(active => $"'{active.Name}'").Append($"'{scriptFileName}'"))}.");
+
+                activeScripts.Add((source, scriptFileName));
+                addedToPath = true;
+
                 // Load file and deserialize.
                 CodeGenScript scripts;
                 try
                 {
-                    scripts = StreamLocator.GetContentType(scriptFileName) switch
+                    scripts = StreamLocator.GetContentType(resolvedFileName) switch
                     {
                         StreamContentType.Yaml => scriptReader.DeserializeYaml<CodeGenScript>(),
                         StreamContentType.Json => scriptReader.DeserializeJson<CodeGenScript>(),
@@ -91,8 +98,14 @@ namespace OnRamp
                 {
                     foreach (var ifn in scripts.Inherits)
                     {
-                        using var s = StreamLocator.GetScriptStreamReader(ifn, [.. args.Assemblies], StreamLocator.YamlJsonExtensions).StreamReader ?? throw new CodeGenException($"Script '{ifn}' does not exist.");
-                        var inherit = await LoadScriptStreamAsync(args, rootScript, ifn, s).ConfigureAwait(false);
+                        var isSameName = IsSameScriptName(resolvedFileName, ifn);
+                        var result = StreamLocator.GetScriptStreamReaderWithSource(ifn, [.. args.Assemblies], isSameName ? source : null);
+
+                        using var s = result.StreamReader ?? throw new CodeGenException(isSameName
+                            ? $"Script '{ifn}' inherits itself but no further source provides it."
+                            : $"Script '{ifn}' does not exist.");
+
+                        var inherit = await LoadScriptStreamAsync(args, rootScript, ifn, result.FileName, s, result.Source!, activeScripts).ConfigureAwait(false);
                         foreach (var iscript in inherit.Generators!)
                         {
                             iscript.Root = rootScript.Root;
@@ -112,6 +125,36 @@ namespace OnRamp
             {
                 throw new CodeGenException($"Script '{scriptFileName}' is invalid: {cgex.Message}");
             }
+            finally
+            {
+                if (addedToPath)
+                    activeScripts.RemoveAt(activeScripts.Count - 1);
+            }
+        }
+
+        /// <summary>
+        /// Compares the declaring script's resolved name with an inheritance entry and its extension candidates.
+        /// </summary>
+        private static bool IsSameScriptName(string resolvedFileName, string inheritedFileName)
+        {
+            if (string.IsNullOrEmpty(inheritedFileName))
+                return false;
+
+            var current = resolvedFileName.Replace('\\', '/');
+            var inherited = inheritedFileName.Replace('\\', '/');
+            while (inherited.StartsWith("./", StringComparison.Ordinal))
+                inherited = inherited[2..];
+
+            if (inherited.IndexOf('/') < 0)
+                current = current[(current.LastIndexOf('/') + 1)..];
+            else
+            {
+                current = Path.GetFullPath(resolvedFileName).Replace('\\', '/');
+                inherited = Path.GetFullPath(inheritedFileName).Replace('\\', '/');
+            }
+
+            return string.Equals(current, inherited, StringComparison.OrdinalIgnoreCase)
+                || StreamLocator.YamlJsonExtensions.Any(extension => string.Equals(current, $"{inherited}.{extension}", StringComparison.OrdinalIgnoreCase));
         }
 
         /// <summary>

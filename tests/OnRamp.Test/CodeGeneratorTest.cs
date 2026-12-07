@@ -1,8 +1,13 @@
 using NUnit.Framework;
 using NUnit.Framework.Legacy;
+using OnRamp.Config;
+using OnRamp.Test.Config;
+using OnRamp.Test.InheritanceFixtures;
 using OnRamp.Utility;
+using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 
@@ -230,6 +235,268 @@ namespace OnRamp.Test
 
             ClassicAssert.AreEqual("Script 'InheritsBaseFromExtendedConfigType.yaml' is invalid: Script 'GeneratorExtendedRoot.yaml' is invalid: [ConfigType] Inherited ConfigType 'OnRamp.Test.Config.FinalEntityConfig, OnRamp.Test' must be assignable from root ConfigType 'OnRamp.Test.Config.EntityConfig, OnRamp.Test'.", ex.Message);
         }
+
+        /// <summary>
+        /// Verifies a local override can inherit a chain of same-name assembly scripts.
+        /// </summary>
+        [TestCase("SameNameInheritance.yaml")]
+        [TestCase("sAmEnAmEiNhErItAnCe")]
+        public async Task C140_Inherits_SameNameFromFileAndAssemblies(string inheritedName)
+        {
+            using var directory = new TestDirectory();
+            var scriptsDirectory = Path.Combine(directory.DirectoryPath, "Scripts");
+            Directory.CreateDirectory(scriptsDirectory);
+            var requested = Path.Combine(directory.DirectoryPath, "SameNameInheritance");
+            File.WriteAllText(Path.Combine(scriptsDirectory, "SameNameInheritance.yaml"),
+                CreateInheritanceScript("local.txt", typeof(FinalEntityConfig), typeof(RootInheritanceEditor), inheritedName));
+
+            var args = new CodeGeneratorArgs(requested).AddAssembly(typeof(CodeGeneratorTest).Assembly, typeof(ScriptFixtureMarker).Assembly);
+            var cg = await CodeGenerator.CreateAsync(args);
+
+            Assert.That(args.ScriptFileName, Is.EqualTo($"{requested}.yaml"));
+            Assert.That(cg.Scripts.GetConfigType(), Is.EqualTo(typeof(FinalEntityConfig)));
+            Assert.That(cg.Scripts.Generators.Select(x => x.File), Is.EqualTo(new[] { "base.txt", "assembly.txt", "local.txt" }));
+            foreach (var item in cg.Scripts.Generators)
+            {
+                Assert.That(item.Root, Is.SameAs(cg.Scripts));
+                Assert.That(item.Parent, Is.SameAs(cg.Scripts));
+            }
+
+            var config = await cg.LoadConfigAsync(new StringReader("{\"name\":\"Person\"}"), StreamContentType.Json);
+            Assert.That(config, Is.InstanceOf<FinalEntityConfig>());
+            Assert.That((List<string>)config.CustomProperties["inheritanceEditors"], Is.EqualTo(new[]
+            {
+                "MiddleInheritanceEditor:before", "BaseInheritanceEditor:before", "RootInheritanceEditor:before",
+                "RootInheritanceEditor:after", "BaseInheritanceEditor:after", "MiddleInheritanceEditor:after"
+            }));
+        }
+
+        /// <summary>
+        /// Verifies extensionless same-name inheritance also resolves and parses JSON scripts.
+        /// </summary>
+        [Test]
+        public async Task C145_Inherits_ExtensionlessSameNameJson()
+        {
+            using var directory = new TestDirectory();
+            var scriptsDirectory = Path.Combine(directory.DirectoryPath, "Scripts");
+            Directory.CreateDirectory(scriptsDirectory);
+            var requested = Path.Combine(directory.DirectoryPath, "SameNameJson");
+            File.WriteAllText(Path.Combine(scriptsDirectory, "SameNameJson.json"),
+                "{\"configType\":\"OnRamp.Test.Config.FinalEntityConfig, OnRamp.Test\"," +
+                "\"inherits\":[\"SAMENAMEJSON\"]," +
+                "\"generators\":[{\"type\":\"OnRamp.Test.Generators.EntityGenerator, OnRamp.Test\"," +
+                "\"template\":\"EntityExample.hbs\",\"file\":\"local-json.txt\"}]}");
+
+            var cg = await CodeGenerator.CreateAsync(new CodeGeneratorArgs(requested).AddAssembly(typeof(CodeGeneratorTest).Assembly));
+            Assert.That(cg.Scripts.Generators.Select(x => x.File), Is.EqualTo(new[] { "base-json.txt", "local-json.txt" }));
+        }
+
+        /// <summary>
+        /// Verifies same-name inheritance advances between distinct embedded assemblies.
+        /// </summary>
+        [Test]
+        public async Task C150_Inherits_SameNameAcrossAssemblies()
+        {
+            var args = new CodeGeneratorArgs("SameNameInheritance.yaml")
+                .AddAssembly(typeof(CodeGeneratorTest).Assembly, typeof(ScriptFixtureMarker).Assembly);
+            var cg = await CodeGenerator.CreateAsync(args);
+
+            Assert.That(cg.Scripts.GetConfigType(), Is.EqualTo(typeof(ExtendedEntityConfig)));
+            Assert.That(cg.Scripts.Generators.Select(x => x.File), Is.EqualTo(new[] { "base.txt", "assembly.txt" }));
+        }
+
+        /// <summary>
+        /// Verifies a literal file can inherit the content-folder file before the assembly chain.
+        /// </summary>
+        [Test]
+        public async Task C160_Inherits_SameNameThroughFileSources()
+        {
+            using var directory = new TestDirectory();
+            var scriptsDirectory = Path.Combine(directory.DirectoryPath, "Scripts");
+            Directory.CreateDirectory(scriptsDirectory);
+            var requested = Path.Combine(directory.DirectoryPath, "SameNameInheritance.yaml");
+            File.WriteAllText(requested, CreateInheritanceScript("literal.txt", typeof(FinalEntityConfig), null, requested));
+            File.WriteAllText(Path.Combine(scriptsDirectory, "SameNameInheritance.yaml"),
+                CreateInheritanceScript("folder.txt", typeof(ExtendedEntityConfig), null, "SameNameInheritance.yaml"));
+
+            var args = new CodeGeneratorArgs(requested).AddAssembly(typeof(CodeGeneratorTest).Assembly, typeof(ScriptFixtureMarker).Assembly);
+            var cg = await CodeGenerator.CreateAsync(args);
+
+            Assert.That(cg.Scripts.Generators.Select(x => x.File), Is.EqualTo(new[] { "base.txt", "assembly.txt", "folder.txt", "literal.txt" }));
+        }
+
+        /// <summary>
+        /// Verifies same-name inheritance reports when no later source provides the script.
+        /// </summary>
+        [Test]
+        public void C170_Inherits_SameNameWithoutFurtherSource()
+        {
+            using var directory = new TestDirectory();
+            var scriptsDirectory = Path.Combine(directory.DirectoryPath, "Scripts");
+            Directory.CreateDirectory(scriptsDirectory);
+            var requested = Path.Combine(directory.DirectoryPath, "NoFurtherSource.yaml");
+            File.WriteAllText(Path.Combine(scriptsDirectory, "NoFurtherSource.yaml"),
+                CreateInheritanceScript("local.txt", typeof(EntityConfig), null, "NoFurtherSource.yaml"));
+
+            var ex = Assert.ThrowsAsync<CodeGenException>(asyncCode: () => CodeGenerator.CreateAsync(new CodeGeneratorArgs(requested).AddAssembly(typeof(CodeGeneratorTest).Assembly)));
+            Assert.That(ex.Message, Does.Contain("Script 'NoFurtherSource.yaml' inherits itself but no further source provides it."));
+        }
+
+        /// <summary>
+        /// Verifies a repeated assembly does not count as a distinct source for the same resource.
+        /// </summary>
+        [Test]
+        public void C171_Inherits_DuplicateAssemblyIsNotAnotherSource()
+        {
+            var args = new CodeGeneratorArgs("SameNameInheritance.yaml").AddAssembly(typeof(CodeGeneratorTest).Assembly);
+            args.Assemblies.Add(typeof(CodeGeneratorTest).Assembly);
+
+            var ex = Assert.ThrowsAsync<CodeGenException>(asyncCode: () => CodeGenerator.CreateAsync(args));
+            Assert.That(ex.Message, Does.Contain("inherits itself but no further source provides it."));
+        }
+
+        /// <summary>
+        /// Verifies cycles are detected using resolved file identities, including path aliases.
+        /// </summary>
+        [Test]
+        public void C180_Inherits_CycleIsReported()
+        {
+            using var directory = new TestDirectory();
+            var first = Path.Combine(directory.DirectoryPath, "First.yaml");
+            var second = Path.Combine(directory.DirectoryPath, "Second.yaml");
+            var firstAlias = Path.Combine(directory.DirectoryPath, ".", "First.yaml");
+            File.WriteAllText(first, CreateInheritanceScript("first.txt", typeof(EntityConfig), null, second));
+            File.WriteAllText(second, CreateInheritanceScript("second.txt", typeof(EntityConfig), null, firstAlias));
+
+            var ex = Assert.ThrowsAsync<CodeGenException>(asyncCode: () => CodeGenerator.CreateAsync(new CodeGeneratorArgs(first).AddAssembly(typeof(CodeGeneratorTest).Assembly)));
+            Assert.That(ex.Message, Does.Contain($"Script inheritance cycle detected: '{first}' -> '{second}' -> '{firstAlias}'."));
+        }
+
+        /// <summary>
+        /// Verifies cycles through embedded resources are detected regardless of request spelling.
+        /// </summary>
+        [Test]
+        public void C185_Inherits_EmbeddedResourceCycleIsReported()
+        {
+            var args = new CodeGeneratorArgs("ResourceCycleA.yaml").AddAssembly(typeof(CodeGeneratorTest).Assembly);
+            var ex = Assert.ThrowsAsync<CodeGenException>(asyncCode: () => CodeGenerator.CreateAsync(args));
+
+            Assert.That(ex.Message, Does.Contain("Script inheritance cycle detected: 'ResourceCycleA.yaml' -> 'ResourceCycleB' -> 'RESOURCECYCLEA'."));
+        }
+
+        /// <summary>
+        /// Verifies a shared parent can be inherited through separate branches.
+        /// </summary>
+        [Test]
+        public async Task C190_Inherits_SharedParentIsNotCycle()
+        {
+            using var directory = new TestDirectory();
+            var root = Path.Combine(directory.DirectoryPath, "Root.yaml");
+            var left = Path.Combine(directory.DirectoryPath, "Left.yaml");
+            var right = Path.Combine(directory.DirectoryPath, "Right.yaml");
+            var shared = Path.Combine(directory.DirectoryPath, "Shared.yaml");
+            File.WriteAllText(root, CreateInheritanceScript("root.txt", typeof(EntityConfig), null, left, right));
+            File.WriteAllText(left, CreateInheritanceScript("left.txt", typeof(EntityConfig), null, shared));
+            File.WriteAllText(right, CreateInheritanceScript("right.txt", typeof(EntityConfig), null, shared));
+            File.WriteAllText(shared, CreateInheritanceScript("shared.txt", typeof(EntityConfig), null));
+
+            var cg = await CodeGenerator.CreateAsync(new CodeGeneratorArgs(root).AddAssembly(typeof(CodeGeneratorTest).Assembly));
+            Assert.That(cg.Scripts.Generators.Select(x => x.File), Is.EqualTo(new[] { "shared.txt", "left.txt", "shared.txt", "right.txt", "root.txt" }));
+        }
+
+        /// <summary>
+        /// Verifies distinct qualified names restart probing even when their basenames match.
+        /// </summary>
+        [Test]
+        public async Task C200_Inherits_DifferentQualifiedNameRestartsProbing()
+        {
+            using var directory = new TestDirectory();
+            var overrideDirectory = Path.Combine(directory.DirectoryPath, "override");
+            var baseDirectory = Path.Combine(directory.DirectoryPath, "base");
+            Directory.CreateDirectory(Path.Combine(overrideDirectory, "Scripts"));
+            Directory.CreateDirectory(baseDirectory);
+            var requested = Path.Combine(overrideDirectory, "Same.yaml");
+            var parent = Path.Combine(baseDirectory, "Same.yaml");
+            File.WriteAllText(Path.Combine(overrideDirectory, "Scripts", "Same.yaml"), CreateInheritanceScript("root.txt", typeof(EntityConfig), null, parent));
+            File.WriteAllText(parent, CreateInheritanceScript("parent.txt", typeof(EntityConfig), null));
+
+            var cg = await CodeGenerator.CreateAsync(new CodeGeneratorArgs(requested).AddAssembly(typeof(CodeGeneratorTest).Assembly));
+            Assert.That(cg.Scripts.Generators.Select(x => x.File), Is.EqualTo(new[] { "parent.txt", "root.txt" }));
+        }
+
+        /// <summary>
+        /// Verifies same-name inheritance retains configuration type assignability checks.
+        /// </summary>
+        [Test]
+        public void C210_Inherits_SameNameRejectsDerivedParentConfig()
+        {
+            using var directory = new TestDirectory();
+            var scriptsDirectory = Path.Combine(directory.DirectoryPath, "Scripts");
+            Directory.CreateDirectory(scriptsDirectory);
+            var requested = Path.Combine(directory.DirectoryPath, "SameNameInheritance.yaml");
+            File.WriteAllText(Path.Combine(scriptsDirectory, "SameNameInheritance.yaml"),
+                CreateInheritanceScript("local.txt", typeof(EntityConfig), null, "SameNameInheritance.yaml"));
+
+            var ex = Assert.ThrowsAsync<CodeGenException>(asyncCode: () => CodeGenerator.CreateAsync(new CodeGeneratorArgs(requested).AddAssembly(typeof(CodeGeneratorTest).Assembly)));
+            Assert.That(ex.Message, Does.Contain("Inherited ConfigType 'OnRamp.Test.Config.ExtendedEntityConfig, OnRamp.Test' must be assignable from root ConfigType 'OnRamp.Test.Config.EntityConfig, OnRamp.Test'."));
+        }
+
+        /// <summary>
+        /// Creates a valid script with the specified inherited names.
+        /// </summary>
+        private static string CreateInheritanceScript(string file, Type configType, Type editorType, params string[] inherits)
+        {
+            var parents = string.Join(", ", inherits.Select(x => $"'{x.Replace("'", "''")}'"));
+            var editor = editorType == null ? string.Empty : $"editorType: {editorType.FullName}, OnRamp.Test\n";
+            return $"configType: {configType.FullName}, OnRamp.Test\ninherits: [{parents}]\n{editor}generators:\n" +
+                $"- {{ type: 'OnRamp.Test.Generators.EntityGenerator, OnRamp.Test', template: EntityExample.hbs, file: '{file}' }}\n";
+        }
+
+        /// <summary>
+        /// Records the base script editor's execution alongside inherited editors.
+        /// </summary>
+        public class BaseInheritanceEditor : IConfigEditor
+        {
+            /// <summary>
+            /// Records execution before configuration preparation.
+            /// </summary>
+            public Task BeforePrepareAsync(IRootConfig config)
+            {
+                Record(config, "before");
+                return Task.CompletedTask;
+            }
+
+            /// <summary>
+            /// Records execution after configuration preparation.
+            /// </summary>
+            public Task AfterPrepareAsync(IRootConfig config)
+            {
+                Record(config, "after");
+                return Task.CompletedTask;
+            }
+
+            /// <summary>
+            /// Records the editor and phase on the configuration.
+            /// </summary>
+            private void Record(IRootConfig config, string phase)
+            {
+                var properties = ((ConfigBase)config).CustomProperties;
+                if (!properties.TryGetValue("inheritanceEditors", out var value))
+                    properties["inheritanceEditors"] = value = new List<string>();
+
+                ((List<string>)value).Add($"{GetType().Name}:{phase}");
+            }
+        }
+
+        /// <summary>
+        /// Identifies the middle script editor.
+        /// </summary>
+        public class MiddleInheritanceEditor : BaseInheritanceEditor { }
+
+        /// <summary>
+        /// Identifies the root script editor.
+        /// </summary>
+        public class RootInheritanceEditor : BaseInheritanceEditor { }
 
         /// <summary>
         /// Verifies missing configuration editor types are reported.

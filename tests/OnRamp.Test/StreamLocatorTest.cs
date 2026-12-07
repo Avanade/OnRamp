@@ -1,4 +1,5 @@
 using NUnit.Framework;
+using OnRamp.Test.InheritanceFixtures;
 using OnRamp.Utility;
 using System;
 using System.IO;
@@ -143,6 +144,22 @@ namespace OnRamp.Test
                 ? StreamLocator.HasScriptStream("ValidEntity", assemblies, StreamLocator.YamlJsonExtensions)
                 : StreamLocator.HasTemplateStream("EntityExample", assemblies, StreamLocator.HandlebarsExtensions);
             Assert.That(exists, Is.EqualTo((true, result.FileName)));
+        }
+
+        /// <summary>
+        /// Verifies public script lookups still select the first matching assembly.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void EmbeddedScriptsUseAssemblyOrder(bool baseFirst)
+        {
+            var first = baseFirst ? typeof(ScriptFixtureMarker).Assembly : typeof(StreamLocatorTest).Assembly;
+            var second = baseFirst ? typeof(StreamLocatorTest).Assembly : typeof(ScriptFixtureMarker).Assembly;
+            var result = StreamLocator.GetScriptStreamReader("SameNameInheritance", new[] { first, second }, StreamLocator.YamlJsonExtensions);
+            using var reader = result.StreamReader;
+
+            Assert.That(result.FileName, Is.EqualTo("SameNameInheritance.yaml"));
+            Assert.That(reader.ReadToEnd(), Does.Contain(baseFirst ? "file: base.txt" : "file: assembly.txt"));
         }
 
         /// <summary>

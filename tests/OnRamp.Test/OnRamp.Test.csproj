@@ -57,6 +57,10 @@
     <EmbeddedResource Include="Scripts\InheritsDiffConfigType.yaml" />
     <EmbeddedResource Include="Scripts\InheritsExtendedConfigType.yaml" />
     <EmbeddedResource Include="Scripts\InheritsBaseFromExtendedConfigType.yaml" />
+    <EmbeddedResource Include="Scripts\ResourceCycleA.yaml" />
+    <EmbeddedResource Include="Scripts\ResourceCycleB.yaml" />
+    <EmbeddedResource Include="Scripts\SameNameInheritance.yaml" />
+    <EmbeddedResource Include="Scripts\SameNameJson.json" />
     <EmbeddedResource Include="Scripts\EditorTypeNotFound.yaml" />
     <EmbeddedResource Include="Scripts\EditorInvalidType.yaml" />
     <EmbeddedResource Include="Scripts\InvalidEmptyConfigType.yaml" />
@@ -89,6 +93,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\OnRamp\OnRamp.csproj" />
+    <ProjectReference Include="..\OnRamp.Test.InheritanceFixtures\OnRamp.Test.InheritanceFixtures.csproj" />
   </ItemGroup>
 
   <ItemGroup>
