@@ -56,9 +56,14 @@ namespace OnRamp.Console
         DatabaseConnectionStringEnvironmentVariableName = 256,
 
         /// <summary>
+        /// Supports enabling <see cref="ICodeGeneratorRunOptions.IsVerbose"/>.
+        /// </summary>
+        Verbose = 512,
+
+        /// <summary>
         /// Supports all options except <see cref="DatabaseConnectionString"/> and <see cref="DatabaseConnectionStringEnvironmentVariableName"/>.
         /// </summary>
-        AllExceptDatabase = ScriptFileName | ConfigFileName | ExpectNoChanges | IsSimulation | Assemblies | Parameters | OutputDirectory,
+        AllExceptDatabase = ScriptFileName | ConfigFileName | ExpectNoChanges | IsSimulation | Assemblies | Parameters | OutputDirectory | Verbose,
 
         /// <summary>
         /// Supports all options.

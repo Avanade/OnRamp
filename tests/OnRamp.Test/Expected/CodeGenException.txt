@@ -10,6 +10,7 @@ Script = ValidEntity.yaml
 OutDir = 
 ExpectNoChanges = False
 IsSimulation = False
+IsVerbose = False
 Parameters = none
 Assemblies = none
 

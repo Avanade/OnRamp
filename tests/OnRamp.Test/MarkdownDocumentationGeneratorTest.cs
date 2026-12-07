@@ -1,4 +1,5 @@
 ﻿using OnRamp.Test.Config;
+using OnRamp.Scripts;
 using OnRamp.Utility;
 using NUnit.Framework;
 using System;
@@ -15,6 +16,20 @@ namespace OnRamp.Test
     [TestFixture]
     public class MarkdownDocumentationGeneratorTest
     {
+        /// <summary>
+        /// Verifies generated script documentation describes tags and gen-once search scope.
+        /// </summary>
+        [Test]
+        public void GenerateScriptOutcomeDocumentation()
+        {
+            using var directory = new TestDirectory();
+            MarkdownDocumentationGenerator.Generate<CodeGenScript>(directory: directory.DirectoryPath);
+            var markdown = File.ReadAllText(Path.Combine(directory.DirectoryPath, "Generate.md"));
+
+            Assert.That(markdown, Does.Contain("`tags`").And.Contain("case-insensitive"));
+            Assert.That(markdown, Does.Contain("**/").And.Contain("archive/*.sql").And.Contain(".."));
+        }
+
         /// <summary>
         /// Verifies existing Markdown output against the golden files.
         /// </summary>

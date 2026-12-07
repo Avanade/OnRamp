@@ -1,4 +1,5 @@
-﻿using OnRamp.Console;
+﻿using McMaster.Extensions.CommandLineUtils;
+using OnRamp.Console;
 using NUnit.Framework;
 using System.IO;
 using System.Threading.Tasks;
@@ -27,6 +28,57 @@ namespace OnRamp.Test
             var c = new CodeGenConsole(options: SupportedOptions.IsSimulation | SupportedOptions.ExpectNoChanges);
             var r = await c.RunAsync("--help");
             Assert.That(r, Is.EqualTo(0));
+        }
+
+        /// <summary>
+        /// Verifies the verbose switch is included in standard help without colliding with help or version.
+        /// </summary>
+        [Test]
+        public async Task A115_HelpIncludesVerboseOption()
+        {
+            var console = new InspectingConsole();
+            Assert.That(await console.RunAsync("--help"), Is.Zero);
+            var expected = File.ReadAllText(Path.Combine(TestContext.CurrentContext.TestDirectory, "Expected", "HelpDefaultOptions.txt"));
+            Assert.That(console.HelpText.Replace("\r\n", "\n"), Is.EqualTo(expected.Replace("\r\n", "\n")));
+            Assert.That(console.HelpText, Does.Contain("-?|-h|--help").And.Not.Contain("--version"));
+        }
+
+        /// <summary>
+        /// Verifies both verbose spellings set and echo the optional run setting.
+        /// </summary>
+        [TestCase("-v")]
+        [TestCase("--verbose")]
+        public async Task A116_VerboseFlagSetsRunOptions(string flag)
+        {
+            var logger = new CodeGeneratorLifecycleTest.CapturingLogger();
+            var args = new CodeGeneratorArgs { Logger = logger };
+            var console = new InspectingConsole(args, SupportedOptions.AllExceptDatabase);
+
+            Assert.That(await console.RunAsync(flag), Is.Zero);
+            Assert.That(args.IsVerbose, Is.True);
+            Assert.That(logger.Messages, Does.Contain("IsVerbose = True"));
+            Assert.That(logger.Messages.Any(x => x.StartsWith("OnRamp Complete.")), Is.True);
+        }
+
+        /// <summary>
+        /// Verifies quiet runs still emit their summary and unsupported verbose flags are rejected.
+        /// </summary>
+        [Test]
+        public async Task A117_QuietFooterAndVerboseSupportedOptions()
+        {
+            var logger = new CodeGeneratorLifecycleTest.CapturingLogger();
+            var args = new CodeGeneratorArgs { Logger = logger };
+            Assert.That(await new InspectingConsole(args).RunAsync(), Is.Zero);
+            Assert.That(args.IsVerbose, Is.False);
+            Assert.That(logger.Messages, Does.Contain("IsVerbose = False"));
+            Assert.That(logger.Messages.Any(x => x.StartsWith("OnRamp Complete.")), Is.True);
+
+            Assert.That(await new InspectingConsole(args, SupportedOptions.IsSimulation).RunAsync("-v"), Is.EqualTo(1));
+            Assert.That(args.IsVerbose, Is.False);
+
+            logger.Messages.Clear();
+            CodeGenConsole.WriteStandardizedArgs(new CodeGeneratorLifecycleTest.LegacyGeneratorArgs { Logger = logger });
+            Assert.That(logger.Messages, Does.Contain("IsVerbose = False"));
         }
 
         [Test]
@@ -175,6 +227,38 @@ namespace OnRamp.Test
 
             ed = CodeGenConsole.GetBaseExeDirectory();
             Assert.That(ed.Contains(Path.Combine("bin", "debug"), StringComparison.InvariantCultureIgnoreCase) || ed.Contains(Path.Combine("bin", "release"), StringComparison.InvariantCultureIgnoreCase), Is.False);
+        }
+
+        /// <summary>
+        /// Captures standard help and exercises console options without writing generated files.
+        /// </summary>
+        private sealed class InspectingConsole : CodeGenConsole
+        {
+            /// <summary>
+            /// Initializes the console with the selected arguments and options.
+            /// </summary>
+            public InspectingConsole(CodeGeneratorArgs args = null, SupportedOptions options = SupportedOptions.All) : base(args, options) { }
+
+            /// <inheritdoc/>
+            public override string AppName => "OnRamp";
+
+            /// <inheritdoc/>
+            public override string AppTitle => "OnRamp Code Generation Tool.";
+
+            /// <summary>
+            /// Gets the generated standard help text.
+            /// </summary>
+            public string HelpText { get; private set; }
+
+            /// <summary>
+            /// Captures help after standard options are registered.
+            /// </summary>
+            protected override void OnBeforeExecute(CommandLineApplication app) => HelpText = app.GetHelpText();
+
+            /// <summary>
+            /// Returns empty statistics to exercise the always-visible console footer.
+            /// </summary>
+            protected override Task<CodeGenStatistics> OnCodeGenerationAsync() => Task.FromResult(new CodeGenStatistics());
         }
     }
 }

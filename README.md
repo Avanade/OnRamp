@@ -308,10 +308,20 @@ Attribute | Description
 `file` | The name of the file (artefact) that will be generated; this also supports _Handlebars_ syntax to enable runtime computation.
 `directory` | This is the sub-directory (path) where the file (artefact) will be generated; this also supports _Handlebars_ syntax to enable runtime computation.
 `genOnce` | This boolean (`true`/`false`) indicates whether the file is to be only generated once; i.e. only created where it does not already exist (optional).
-`genOncePattern` | The file name pattern to search, including wildcards, to validate if the file (artefact) already exists (where `genOnce` is `true`). This is optional and where not specified will default to `file`. This is useful in scenarios where the file name is not fixed; for example, contains date and time. 
+`genOncePattern` | The rendered file pattern used to find an existing artefact when `genOnce` is `true`. Defaults to `file`. Existing patterns search only the target directory; prefix with `**/` (or `**\`) to search recursively. A relative directory, such as `archive/*.sql`, searches that directory non-recursively. Both separators are supported; rooted paths and `..` traversal are rejected. The ordinal-first match causes generation to be skipped.
+`tags` | An optional collection of free-form, case-insensitive artefact tags. Each generator item keeps its declared tags, including through script inheritance.
 `text` | The text written to the log / console to enable additional context (optional).
 
 Any other YAML properties specified will be automatically passed in as runtime parameters (name/value pairs); see [`IRootConfig.RuntimeParameters`](./src/OnRamp/Config/IRootConfig.cs).
+
+For example, a migration generator can avoid recreating a migration after it has been moved into an archive subdirectory:
+
+```yaml
+generators:
+- { type: '...', template: CreateOutboxTable_sql, file: '{{Timestamp}}-01-create-{{lower OutboxSchema}}-outbox-table.sql', directory: Migrations, genOnce: true, genOncePattern: '**/*-01-create-{{lower OutboxSchema}}-outbox-table.sql', tags: [ migration ] }
+```
+
+Only a leading `**/` enables recursion; wildcard directory components elsewhere are not supported. Combining it with a relative directory, such as `**/archive/*.sql`, searches recursively within the target's `archive` directory. A skipped gen-once artefact is neither compared nor rewritten.
 
 <br/>
 
@@ -345,9 +355,9 @@ public class PropertyGenerator : CodeGeneratorBase<EntityConfig, PropertyConfig>
 
 To enable code-generation, create a [`CodeGenerator`](./src/OnRamp/CodeGenerator.cs) using `CreateAsync` and [`CodeGeneratorArgs`](./src/OnRamp/CodeGeneratorArgs.cs), including the [script](#Scripts) file name. Creation loads and validates the script configuration.
 
-To perform code-generation, invoke `GenerateAsync` with the [configuration](#Configuration) file input. The configuration is initially parsed and validated, then each of the _generators_ described within the corresponding _script_ file are instantiated, the configuration data selected and iterated, then passed into the [`HandlebarsCodeGenerator`](./src/OnRamp/Utility/HandlebarsCodeGenerator.cs) to perform the code-generation proper against the scripted _template_. A [`CodeGenStatistics`](./src/OnRamp/CodeGenStatistics.cs) is returned providing basic statistics from the code-generation execution.
+To perform code-generation, invoke `GenerateAsync` with the [configuration](#Configuration) file input. The configuration is initially parsed and validated, then each of the _generators_ described within the corresponding _script_ file are instantiated, the configuration data selected and iterated, then passed into the [`HandlebarsCodeGenerator`](./src/OnRamp/Utility/HandlebarsCodeGenerator.cs) to perform the code-generation proper against the scripted _template_. A [`CodeGenStatistics`](./src/OnRamp/CodeGenStatistics.cs) is returned providing counts and per-artefact outcomes from the code-generation execution.
 
-The `CodeGenerator` can be inherited to further customize; `OnConfigurationLoad`, `OnBeforeScript`, `OnCodeGenerated`, and `OnAfterScript` are available for override.
+The `CodeGenerator` can be inherited to further customize; `OnConfigurationLoad`, `OnBeforeScript`, `OnCodeGenerated`, `OnArtefactProcessed`, and `OnAfterScript` are available for override. Existing overrides of `OnCodeGenerated` should call the base implementation to retain built-in writing, statistics, and outcome notifications.
 
 An example is as follows:
 
@@ -356,6 +366,31 @@ var args = new CodeGeneratorArgs("Script.yaml").AddAssembly(typeof(Program).Asse
 var cg = await CodeGenerator.CreateAsync(args);
 var stats = await cg.GenerateAsync("Configuration.yaml");
 ```
+
+### Artefact outcomes and run options
+
+`CodeGenStatistics.Artefacts` lists every processed artefact in generation order. Each immutable `CodeGenArtefact` exposes its `Script`, target `FullPath`, `Outcome` (`NotChanged`, `Created`, `Updated`, or `GenOnceSkipped`), `IsGenOnce`, `IsSimulation`, and a read-only snapshot of its `Tags`; generated content is not retained. Tags are deduplicated using ordinal case-insensitive comparison. Use the same comparer when filtering them:
+
+```csharp
+var createdMigrations = stats.Artefacts
+    .Where(a => a.Outcome == CodeGenOutcome.Created && !a.IsSimulation
+        && a.Tags.Contains("migration", StringComparer.OrdinalIgnoreCase))
+    .Select(a => a.FullPath)
+    .ToList();
+```
+
+For `GenOnceSkipped`, `MatchedPath` identifies the existing file that prevented generation; `FullPath` remains the path that would have been written. `GenOnceSkippedCount` is included in formatted statistics only when nonzero. `Add` combines both counts and artefacts. Simulation reports the would-be outcomes with `IsSimulation = true` but writes nothing. `ExpectNoChanges` still throws before writing a changed artefact and does not record or notify that offending artefact.
+
+`CodeGeneratorArgsBase` implements the optional `ICodeGeneratorRunOptions` interface:
+
+```csharp
+args.IsVerbose = true;
+args.ArtefactProcessed = artefact => Console.WriteLine($"{artefact.Outcome}: {artefact.FullPath}");
+```
+
+After recording an artefact and its count in the script's statistics, OnRamp calls the protected virtual `OnArtefactProcessed(CodeGenArtefact, CodeGenStatistics)` hook, then the optional `ArtefactProcessed` callback. This is a callback property, not an event. Exceptions from either notification propagate to the caller.
+
+The existing `ICodeGeneratorArgs` and `ICodeGeneratorDbArgs` contracts are unchanged. Direct third-party implementations need not implement the new interface; absent options mean quiet logging and no callback. Copying arguments copies optional settings when present and resets them to those defaults otherwise.
 
 <br/>
 
@@ -381,7 +416,10 @@ Options:
   -cv|--connection-varname  Database connection string environment variable name.
   -enc|--expect-no-changes  Indicates to expect _no_ changes in the artefact output (e.g. error within build pipeline).
   -sim|--simulation         Indicates whether the code-generation is a simulation (i.e. does not create/update any artefacts).
+  -v|--verbose              Indicates verbose logging; lists all templates/artefacts, including those unchanged or skipped.
 ```
+
+By default, a template header is logged once, immediately before its first `Created` or `Updated` line, and its statistics are logged only if it created or updated something. Scripts that only leave files unchanged or skip gen-once files produce no per-script output. The console's overall summary/footer is always logged. Enable `-v` / `--verbose` (or `ICodeGeneratorRunOptions.IsVerbose`) for every template header and statistics line, plus `Skipped (genOnce)` lines identifying both the target and matched file. Existing `OnBeforeScript` and `OnAfterScript` overrides are still invoked for every script.
 
 The recommended approach is to [invoke](#Invoke) the _OnRamp_ capabilities directly and include the required _Scripts_ and _Templates_ as embedded resources to be easily referenced at runtime. Otherwise, the capabilities can be [inherited](#Inherit) and overridden to enhance the experience.
 

@@ -3,6 +3,11 @@
 Represents the **NuGet** versions.
 
 ## v2.5.0
+- *Maintenance:* Aligned NuGet publishing with DbEx: resolve projects relative to the script, validate remote credentials, and clean matching lowercase local-cache identities with explicit errors for unrecognized package names.
+- *Enhancement:* Added immutable `CodeGenArtefact` outcomes, ordered per-file statistics, `GenOnceSkippedCount`, and an `OnArtefactProcessed` hook followed by an optional callback. `ICodeGeneratorRunOptions` supplies callback and verbosity settings without changing the existing argument interfaces.
+- *Enhancement:* Gen-once patterns support opt-in recursive `**/` searches and relative directories, reject rooted paths and `..` traversal, and report the ordinal-first matched path. Generator `tags` flow through inherited scripts into artefact outcomes.
+- *Enhancement:* **Compatibility:** default logging now shows only changed scripts; use `-v` / `--verbose` or `IsVerbose` for all template headers and statistics, plus gen-once skip lines. The overall console footer remains visible.
+- *Fixed:* Script schema and Markdown generation now use scalar metadata for `editorType` and explicit boolean metadata for `genOnce`.
 - *Enhancement:* Added root-declared `CodeGenReplaceAttribute` mappings to use derived configuration types throughout a configuration graph or for a specific owner property. JSON/YAML loading, JSON Schema and Markdown reference generation use the same effective types.
 - *Enhancement:* Added `CodeGenOverridePropertyAttribute` to override inherited property metadata and append allowed string options without redeclaring the property. Runtime validation, schema and documentation use the effective metadata.
 - *Enhancement:* Declared `DefaultValueAttribute` values and default overrides are applied to unset writable properties before validation and custom preparation, as well as being included in generated references. **Compatibility:** previously, declared defaults affected references only; existing configurations with unset writable properties may now receive those defaults.

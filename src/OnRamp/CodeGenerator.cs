@@ -343,7 +343,28 @@ namespace OnRamp
         /// <param name="script">The <see cref="CodeGenScriptItem"/> to be executed.</param>
         /// <param name="statistics">The corresponding <see cref="CodeGenStatistics"/> for the <paramref name="script"/> execution.</param>
         /// <remarks>Default implementation will <see cref="ILogger">log</see> template details where appropriate.</remarks>
-        protected virtual void OnBeforeScript(CodeGenScriptItem script, CodeGenStatistics statistics) => script.Root?.CodeGenArgs?.Logger?.LogInformation(" Template: {template} {text}", script.Template, script.Text == null ? string.Empty : $"({script.Text})");
+        protected virtual void OnBeforeScript(CodeGenScriptItem script, CodeGenStatistics statistics)
+        {
+            if (IsVerbose)
+                LogScriptHeader(script, statistics);
+        }
+
+        /// <summary>
+        /// Gets whether optional verbose logging is enabled for this generator.
+        /// </summary>
+        private bool IsVerbose => (CodeGenArgs as ICodeGeneratorRunOptions)?.IsVerbose == true;
+
+        /// <summary>
+        /// Logs the default template header at most once for this script execution.
+        /// </summary>
+        private static void LogScriptHeader(CodeGenScriptItem script, CodeGenStatistics statistics)
+        {
+            if (statistics.HasLoggedScriptHeader)
+                return;
+
+            statistics.HasLoggedScriptHeader = true;
+            script.Root?.CodeGenArgs?.Logger?.LogInformation(" Template: {template} {text}", script.Template, script.Text == null ? string.Empty : $"({script.Text})");
+        }
 
         /// <summary>
         /// Handles the code generated content after it has been generated.
@@ -354,60 +375,106 @@ namespace OnRamp
         protected virtual void OnCodeGenerated(CodeGenOutputArgs outputArgs, CodeGenStatistics statistics)
         {
             var di = string.IsNullOrEmpty(outputArgs.DirectoryName) ? outputArgs.Script.Root!.CodeGenArgs!.OutputDirectory! : new DirectoryInfo(Path.Combine(outputArgs.Script.Root!.CodeGenArgs!.OutputDirectory!.FullName, outputArgs.DirectoryName));
-            if (!Scripts!.CodeGenArgs!.IsSimulation && !di.Exists)
-                di.Create();
-
             var fi = new FileInfo(Path.Combine(di.FullName, outputArgs.FileName));
+            string? matchedPath = null;
 
             // Check if exists and can be overridden.
             if (outputArgs.Script.IsGenOnce)
             {
-                if (string.IsNullOrEmpty(outputArgs.Script.GenOncePattern))
-                {
-                    if (fi.Exists)
-                        return;
-                }
-                else
-                {
-                    // Perform a wildcard search and stop code-gen where any matches.
-                    if (di.GetFiles(outputArgs.GenOncePattern).Length != 0)
-                        return;
-                }
+                matchedPath = string.IsNullOrEmpty(outputArgs.Script.GenOncePattern)
+                    ? (fi.Exists ? fi.FullName : null)
+                    : FindGenOnceMatch(outputArgs, di);
             }
 
-            // Convert content into lines.
-            var lines = ConvertContentIntoLines(outputArgs.Content);
-            statistics.LinesOfCodeCount += lines.Length;
-
-            // Create or override.
-            if (fi.Exists)
-            {
-                var diff = CompareLines(File.ReadAllLines(fi.FullName), lines);
-                if (diff is null)
-                    statistics.NotChangedCount++;
-                else
-                {
-                    if (Scripts!.CodeGenArgs!.ExpectNoChanges)
-                        throw new CodeGenChangesFoundException($"File '{fi.FullName}' would be updated as a result of the code generation:{Environment.NewLine}{diff}");
-
-                    if (!Scripts!.CodeGenArgs!.IsSimulation)
-                        File.WriteAllText(fi.FullName, outputArgs.Content);
-
-                    statistics.UpdatedCount++;
-                    outputArgs.Script.Root?.CodeGenArgs?.Logger?.LogWarning("    Updated -> {fileName}", fi.FullName);
-                }
-            }
+            CodeGenOutcome outcome;
+            if (matchedPath != null)
+                outcome = CodeGenOutcome.GenOnceSkipped;
             else
             {
-                if (Scripts!.CodeGenArgs!.ExpectNoChanges)
-                    throw new CodeGenChangesFoundException($"File '{fi.FullName}' would be created as a result of the code generation.");
+                var lines = ConvertContentIntoLines(outputArgs.Content);
+                statistics.LinesOfCodeCount += lines.Length;
 
-                if (!Scripts!.CodeGenArgs!.IsSimulation)
-                    File.WriteAllText(fi.FullName, outputArgs.Content);
+                if (fi.Exists)
+                {
+                    var diff = CompareLines(File.ReadAllLines(fi.FullName), lines);
+                    if (diff is null)
+                        outcome = CodeGenOutcome.NotChanged;
+                    else
+                    {
+                        if (CodeGenArgs.ExpectNoChanges)
+                            throw new CodeGenChangesFoundException($"File '{fi.FullName}' would be updated as a result of the code generation:{Environment.NewLine}{diff}");
 
-                statistics.CreatedCount++;
-                outputArgs.Script.Root?.CodeGenArgs?.Logger?.LogWarning("    Created -> {fileName}", fi.FullName);
+                        if (!CodeGenArgs.IsSimulation)
+                            File.WriteAllText(fi.FullName, outputArgs.Content);
+
+                        outcome = CodeGenOutcome.Updated;
+                    }
+                }
+                else
+                {
+                    if (CodeGenArgs.ExpectNoChanges)
+                        throw new CodeGenChangesFoundException($"File '{fi.FullName}' would be created as a result of the code generation.");
+
+                    if (!CodeGenArgs.IsSimulation)
+                    {
+                        if (!di.Exists)
+                            di.Create();
+
+                        File.WriteAllText(fi.FullName, outputArgs.Content);
+                    }
+
+                    outcome = CodeGenOutcome.Created;
+                }
             }
+
+            var artefact = new CodeGenArtefact(outputArgs.Script, fi.FullName, outcome, CodeGenArgs.IsSimulation, matchedPath);
+            statistics.AddArtefact(artefact);
+            if (outcome == CodeGenOutcome.Created || outcome == CodeGenOutcome.Updated)
+            {
+                LogScriptHeader(outputArgs.Script, statistics);
+                if (outcome == CodeGenOutcome.Created)
+                    outputArgs.Script.Root?.CodeGenArgs?.Logger?.LogWarning("    Created -> {fileName}", fi.FullName);
+                else
+                    outputArgs.Script.Root?.CodeGenArgs?.Logger?.LogWarning("    Updated -> {fileName}", fi.FullName);
+            }
+            else if (outcome == CodeGenOutcome.GenOnceSkipped && IsVerbose)
+                outputArgs.Script.Root?.CodeGenArgs?.Logger?.LogInformation(" Skipped (genOnce) -> {path} (matched {matchedPath})", fi.FullName, matchedPath);
+
+            OnArtefactProcessed(artefact, statistics);
+            (CodeGenArgs as ICodeGeneratorRunOptions)?.ArtefactProcessed?.Invoke(artefact);
+        }
+
+        /// <summary>
+        /// Invoked after an artefact is recorded, before the optional run callback is invoked.
+        /// </summary>
+        /// <param name="artefact">The processed artefact.</param>
+        /// <param name="statistics">The script's statistics, including this artefact.</param>
+        protected virtual void OnArtefactProcessed(CodeGenArtefact artefact, CodeGenStatistics statistics) { }
+
+        /// <summary>
+        /// Finds the ordinal-first match for a relative gen-once pattern, optionally recursively.
+        /// </summary>
+        private static string? FindGenOnceMatch(CodeGenOutputArgs outputArgs, DirectoryInfo directory)
+        {
+            var pattern = (outputArgs.GenOncePattern ?? string.Empty).Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
+            var recursive = pattern.StartsWith($"**{Path.DirectorySeparatorChar}", StringComparison.Ordinal);
+            if (recursive)
+                pattern = pattern[3..];
+
+            if (string.IsNullOrEmpty(pattern) || Path.IsPathRooted(pattern)
+                || (pattern.Length >= 2 && char.IsLetter(pattern[0]) && pattern[1] == ':')
+                || pattern.Split(Path.DirectorySeparatorChar).Any(part => part == ".."))
+                throw new CodeGenException(outputArgs.Script, nameof(CodeGenScriptItem.GenOncePattern), "Pattern must be a non-empty relative path without '..' traversal or a rooted path.");
+
+            var relativeDirectory = Path.GetDirectoryName(pattern);
+            var filePattern = Path.GetFileName(pattern);
+            if (string.IsNullOrEmpty(filePattern) || relativeDirectory?.IndexOfAny(['*', '?']) >= 0)
+                throw new CodeGenException(outputArgs.Script, nameof(CodeGenScriptItem.GenOncePattern), "Wildcards are only supported in the file name, with an optional leading '**/' for recursion.");
+
+            var searchDirectory = Path.Combine(directory.FullName, relativeDirectory ?? string.Empty);
+            return Directory.Exists(searchDirectory)
+                ? Directory.EnumerateFiles(searchDirectory, filePattern, recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly).OrderBy(path => path, StringComparer.Ordinal).FirstOrDefault()
+                : null;
         }
 
         /// <summary>
@@ -457,6 +524,10 @@ namespace OnRamp
         /// <param name="script">The <see cref="CodeGenScriptItem"/> to be executed.</param>
         /// <param name="statistics">The corresponding <see cref="CodeGenStatistics"/> for the <paramref name="script"/> execution.</param>
         /// <remarks>Default implementation will <see cref="ILogger">log</see> <paramref name="statistics"/> where appropriate.</remarks>
-        protected virtual void OnAfterScript(CodeGenScriptItem script, CodeGenStatistics statistics) => script.Root?.CodeGenArgs?.Logger?.LogInformation("  {stats}", statistics);
+        protected virtual void OnAfterScript(CodeGenScriptItem script, CodeGenStatistics statistics)
+        {
+            if (IsVerbose || statistics.CreatedCount != 0 || statistics.UpdatedCount != 0)
+                script.Root?.CodeGenArgs?.Logger?.LogInformation("  {stats}", statistics);
+        }
     }
 }

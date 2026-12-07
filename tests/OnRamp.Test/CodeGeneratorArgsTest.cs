@@ -93,6 +93,9 @@ namespace OnRamp.Test
             source.Logger = NullLogger.Instance;
             source.ExpectNoChanges = true;
             source.IsSimulation = true;
+            source.IsVerbose = true;
+            Action<CodeGenArtefact> processed = _ => { };
+            source.ArtefactProcessed = processed;
             source.ConnectionStringEnvironmentVariableName = "ONRAMP_UNUSED_TEST_VARIABLE";
             source.CreateConnectionStringEnvironmentVariableName = factory;
             source.OverrideConnectionString("explicit-connection");
@@ -107,6 +110,8 @@ namespace OnRamp.Test
             Assert.That(target.Logger, Is.SameAs(source.Logger));
             Assert.That(target.ExpectNoChanges, Is.True);
             Assert.That(target.IsSimulation, Is.True);
+            Assert.That(target.IsVerbose, Is.True);
+            Assert.That(target.ArtefactProcessed, Is.SameAs(processed));
             Assert.That(target.ConnectionString, Is.EqualTo("explicit-connection"));
             Assert.That(target.HasOverriddenConnectionString, Is.True);
             Assert.That(target.ConnectionStringEnvironmentVariableName, Is.EqualTo(source.ConnectionStringEnvironmentVariableName));
@@ -135,6 +140,8 @@ namespace OnRamp.Test
                 OutputDirectory = new DirectoryInfo(Path.GetTempPath()),
                 Logger = NullLogger.Instance,
                 IsSimulation = true,
+                IsVerbose = true,
+                ArtefactProcessed = _ => { },
                 ExpectNoChanges = true
             };
             args.CopyFrom(new CodeGeneratorArgs());
@@ -143,9 +150,35 @@ namespace OnRamp.Test
             Assert.That(args.OutputDirectory, Is.Null);
             Assert.That(args.Logger, Is.Null);
             Assert.That(args.IsSimulation, Is.False);
+            Assert.That(args.IsVerbose, Is.False);
+            Assert.That(args.ArtefactProcessed, Is.Null);
             Assert.That(args.ExpectNoChanges, Is.False);
             var ex = Assert.Throws<ArgumentNullException>((System.Action)(() => args.CopyFrom((CodeGeneratorArgs)null)));
             Assert.That(ex.ParamName, Is.EqualTo("args"));
+        }
+
+        /// <summary>
+        /// Verifies copying a third-party argument implementation resets absent optional settings.
+        /// </summary>
+        [Test]
+        public void CopyFromDirectImplementationUsesRunOptionDefaults()
+        {
+            var source = new CodeGeneratorLifecycleTest.LegacyGeneratorArgs { ScriptFileName = "legacy.yaml", IsSimulation = true };
+            source.Assemblies.Add(typeof(CodeGeneratorArgsTest).Assembly);
+            source.Parameters.Add("legacy", "value");
+            source.OverrideConnectionString("legacy-connection");
+            var target = new CodeGeneratorArgs { IsVerbose = true, ArtefactProcessed = _ => Assert.Fail("Stale callback must not be copied.") };
+
+            ((ICodeGeneratorArgs)target).CopyFrom(source);
+
+            Assert.That(target.ScriptFileName, Is.EqualTo("legacy.yaml"));
+            Assert.That(target.IsSimulation, Is.True);
+            Assert.That(target.IsVerbose, Is.False);
+            Assert.That(target.ArtefactProcessed, Is.Null);
+            Assert.That(target.ConnectionString, Is.EqualTo("legacy-connection"));
+            Assert.That(target.HasOverriddenConnectionString, Is.True);
+            Assert.That(target.Assemblies, Is.EqualTo(source.Assemblies));
+            Assert.That(target.GetParameter<string>("legacy"), Is.EqualTo("value"));
         }
 
         /// <summary>

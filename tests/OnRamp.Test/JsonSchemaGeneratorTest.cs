@@ -1,4 +1,5 @@
 ﻿using OnRamp.Test.Config;
+using OnRamp.Scripts;
 using OnRamp.Utility;
 using NUnit.Framework;
 using System;
@@ -15,6 +16,21 @@ namespace OnRamp.Test
     [TestFixture]
     public class JsonSchemaGeneratorTest
     {
+        /// <summary>
+        /// Verifies script references include free-form tags and the gen-once search forms.
+        /// </summary>
+        [Test]
+        public void GenerateScriptOutcomeMetadata()
+        {
+            using var document = JsonDocument.Parse(ReferenceGenerationCases.Schema(typeof(CodeGenScript)));
+            var properties = document.RootElement.GetProperty("definitions").GetProperty("Generate").GetProperty("properties");
+            var tags = properties.GetProperty("tags");
+            Assert.That(tags.GetProperty("items").GetProperty("type").GetString(), Is.EqualTo("string"));
+            Assert.That(tags.GetProperty("description").GetString(), Does.Contain("case-insensitive"));
+            Assert.That(properties.GetProperty("genOncePattern").GetProperty("description").GetString(),
+                Does.Contain("**/").And.Contain("archive/*.sql").And.Contain(".."));
+        }
+
         /// <summary>
         /// Verifies existing schema output against the golden file.
         /// </summary>

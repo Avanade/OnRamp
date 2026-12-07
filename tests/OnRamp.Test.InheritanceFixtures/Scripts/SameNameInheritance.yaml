@@ -1,4 +1,4 @@
 configType: OnRamp.Test.Config.EntityConfig, OnRamp.Test
 editorType: OnRamp.Test.CodeGeneratorTest+BaseInheritanceEditor, OnRamp.Test
 generators:
-- { type: 'OnRamp.Test.Generators.EntityGenerator, OnRamp.Test', template: EntityExample.hbs, file: base.txt }
+- { type: 'OnRamp.Test.Generators.EntityGenerator, OnRamp.Test', template: EntityExample.hbs, file: base.txt, tags: [ migration, MIGRATION ] }

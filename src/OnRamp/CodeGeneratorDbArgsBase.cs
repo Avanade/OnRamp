@@ -70,7 +70,12 @@ namespace OnRamp
         /// Copy and replace from <paramref name="args"/>.
         /// </summary>
         /// <param name="args">The <see cref="CodeGeneratorDbArgsBase"/> to copy from.</param>
-        public void CopyFrom(CodeGeneratorDbArgsBase args)
+        public void CopyFrom(CodeGeneratorDbArgsBase args) => CopyFromDatabaseArguments(args);
+
+        /// <summary>
+        /// Copies database argument state without requiring the source to inherit this base class.
+        /// </summary>
+        internal void CopyFromDatabaseArguments(ICodeGeneratorDbArgs args)
         {
             HasOverriddenConnectionString = args.HasOverriddenConnectionString;
             ConnectionString = args.ConnectionString;

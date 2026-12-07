@@ -11,7 +11,7 @@ namespace OnRamp
     /// <summary>
     /// Represents the base arguments for a <see cref="CodeGenerator"/>.
     /// </summary>
-    public abstract class CodeGeneratorArgsBase : CodeGeneratorDbArgsBase, ICodeGeneratorArgs
+    public abstract class CodeGeneratorArgsBase : CodeGeneratorDbArgsBase, ICodeGeneratorArgs, ICodeGeneratorRunOptions
     {
         /// <inheritdoc/>
         public string? ScriptFileName { get; set; }
@@ -38,15 +38,26 @@ namespace OnRamp
         public bool IsSimulation { get; set; }
 
         /// <inheritdoc/>
-        void ICodeGeneratorArgs.CopyFrom(ICodeGeneratorArgs args) => CopyFrom((CodeGeneratorArgsBase)args);
+        public bool IsVerbose { get; set; }
+
+        /// <inheritdoc/>
+        public Action<CodeGenArtefact>? ArtefactProcessed { get; set; }
+
+        /// <inheritdoc/>
+        void ICodeGeneratorArgs.CopyFrom(ICodeGeneratorArgs args) => CopyFromArguments(args);
 
         /// <summary>
         /// Copy and replace from <paramref name="args"/>.
         /// </summary>
         /// <param name="args">The <see cref="CodeGeneratorArgsBase"/> to copy from.</param>
-        public void CopyFrom(CodeGeneratorArgsBase args)
+        public void CopyFrom(CodeGeneratorArgsBase args) => CopyFromArguments(args);
+
+        /// <summary>
+        /// Copies arguments and optional run settings from any implementation of the argument contract.
+        /// </summary>
+        private void CopyFromArguments(ICodeGeneratorArgs args)
         {
-            base.CopyFrom(args ?? throw new ArgumentNullException(nameof(args)));
+            CopyFromDatabaseArguments(args ?? throw new ArgumentNullException(nameof(args)));
 
             ScriptFileName = args.ScriptFileName;
             ConfigFileName = args.ConfigFileName;
@@ -54,6 +65,8 @@ namespace OnRamp
             Logger = args.Logger;
             ExpectNoChanges = args.ExpectNoChanges;
             IsSimulation = args.IsSimulation;
+            IsVerbose = (args as ICodeGeneratorRunOptions)?.IsVerbose ?? false;
+            ArtefactProcessed = (args as ICodeGeneratorRunOptions)?.ArtefactProcessed;
 
             Assemblies.Clear();
             Assemblies.AddRange(args.Assemblies);
