@@ -299,6 +299,7 @@ namespace OnRamp.Test
         {
             var args = new CodeGeneratorArgs("SameNameInheritance.yaml")
                 .AddAssembly(typeof(CodeGeneratorTest).Assembly, typeof(ScriptFixtureMarker).Assembly);
+            args.Assemblies.Add(typeof(CodeGeneratorTest).Assembly);
             var cg = await CodeGenerator.CreateAsync(args);
 
             Assert.That(cg.Scripts.GetConfigType(), Is.EqualTo(typeof(ExtendedEntityConfig)));
@@ -323,6 +324,24 @@ namespace OnRamp.Test
             var cg = await CodeGenerator.CreateAsync(args);
 
             Assert.That(cg.Scripts.Generators.Select(x => x.File), Is.EqualTo(new[] { "base.txt", "assembly.txt", "folder.txt", "literal.txt" }));
+        }
+
+        /// <summary>
+        /// Verifies same-name inheritance from a qualified root probes its sibling Scripts directory.
+        /// </summary>
+        [Test]
+        public async Task C165_Inherits_SameNameRelativeToQualifiedRoot()
+        {
+            using var directory = new TestDirectory();
+            var overrides = Path.Combine(directory.DirectoryPath, "overrides");
+            Directory.CreateDirectory(Path.Combine(overrides, "Scripts"));
+            var requested = Path.Combine(overrides, "Foo.yaml");
+            File.WriteAllText(requested, CreateInheritanceScript("root.txt", typeof(EntityConfig), null, "Foo.yaml"));
+            File.WriteAllText(Path.Combine(overrides, "Scripts", "Foo.yaml"),
+                CreateInheritanceScript("nested.txt", typeof(EntityConfig), null));
+
+            var cg = await CodeGenerator.CreateAsync(new CodeGeneratorArgs(requested).AddAssembly(typeof(CodeGeneratorTest).Assembly));
+            Assert.That(cg.Scripts.Generators.Select(x => x.File), Is.EqualTo(new[] { "nested.txt", "root.txt" }));
         }
 
         /// <summary>

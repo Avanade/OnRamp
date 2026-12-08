@@ -99,7 +99,10 @@ namespace OnRamp
                     foreach (var ifn in scripts.Inherits)
                     {
                         var isSameName = IsSameScriptName(resolvedFileName, ifn);
-                        var result = StreamLocator.GetScriptStreamReaderWithSource(ifn, [.. args.Assemblies], isSameName ? source : null);
+                        var fileSystemBaseDirectory = isSameName && source.ProbeIndex == 0 && source.FilePath != null && !Path.IsPathRooted(ifn)
+                            ? Path.GetDirectoryName(source.FilePath)
+                            : null;
+                        var result = StreamLocator.GetScriptStreamReaderWithSource(ifn, [.. args.Assemblies], isSameName ? source : null, fileSystemBaseDirectory);
 
                         using var s = result.StreamReader ?? throw new CodeGenException(isSameName
                             ? $"Script '{ifn}' inherits itself but no further source provides it."

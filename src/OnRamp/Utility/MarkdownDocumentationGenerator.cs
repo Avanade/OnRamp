@@ -89,7 +89,7 @@ namespace OnRamp.Utility
         }
 
         /// <summary>
-        /// Gets the ATX heading (<c>#</c> to <c>######</c>) text within the <paramref name="markdown"/>, in order, ignoring fenced code blocks.
+        /// Gets the ATX and Setext heading text within the <paramref name="markdown"/>, in order, ignoring fenced and indented code blocks.
         /// </summary>
         /// <param name="markdown">The markdown text.</param>
         /// <returns>The heading text, with any closing <c>#</c> sequence removed.</returns>
@@ -99,11 +99,15 @@ namespace OnRamp.Utility
                 yield break;
 
             string? fence = null;
-            foreach (var raw in markdown.Replace("\r\n", "\n").Split('\n'))
+            var paragraph = new List<string>();
+            foreach (var raw in markdown.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'))
             {
                 var indent = raw.Length - raw.TrimStart(' ').Length;
                 if (indent > 3)
+                {
+                    paragraph.Clear();
                     continue;
+                }
 
                 var line = raw.Trim();
                 if (fence != null)
@@ -111,26 +115,61 @@ namespace OnRamp.Utility
                     if (line.StartsWith(fence) && line.TrimStart(fence[0]).Length == 0)
                         fence = null;
 
+                    paragraph.Clear();
                     continue;
                 }
 
                 if (line.StartsWith("```") || line.StartsWith("~~~"))
                 {
                     fence = new string(line[0], line.Length - line.TrimStart(line[0]).Length);
+                    paragraph.Clear();
                     continue;
                 }
 
                 var level = line.Length - line.TrimStart('#').Length;
-                if (level < 1 || level > 6 || (line.Length > level && line[level] != ' ' && line[level] != '\t'))
+                if (level >= 1 && level <= 6 && (line.Length == level || line[level] == ' ' || line[level] == '\t'))
+                {
+                    var text = line[level..].Trim();
+                    var closing = text.TrimEnd('#');
+                    if (closing.Length == 0 || closing.EndsWith(' ') || closing.EndsWith('\t'))
+                        text = closing.Trim();
+
+                    yield return text;
+                    paragraph.Clear();
                     continue;
+                }
 
-                var text = line[level..].Trim();
-                var closing = text.TrimEnd('#');
-                if (closing.Length == 0 || closing.EndsWith(' ') || closing.EndsWith('\t'))
-                    text = closing.Trim();
+                if (line.Length > 0 && (line.All(c => c == '-') || line.All(c => c == '=')))
+                {
+                    if (paragraph.Count > 0)
+                        yield return string.Join(" ", paragraph);
 
-                yield return text;
+                    paragraph.Clear();
+                    continue;
+                }
+
+                if (line.Length == 0)
+                    paragraph.Clear();
+                else if (line.All(c => c == '*' || c == '_' || c == '-' || c == ' ' || c == '\t') || IsMarkdownBlockStart(line))
+                    paragraph.Clear();
+                else
+                    paragraph.Add(line);
             }
+        }
+
+        /// <summary>
+        /// Determines whether a line starts a Markdown block that cannot be part of a Setext heading.
+        /// </summary>
+        private static bool IsMarkdownBlockStart(string line)
+        {
+            if (line.StartsWith('>') || line.Length > 1 && (line[0] == '-' || line[0] == '+' || line[0] == '*') && char.IsWhiteSpace(line[1]))
+                return true;
+
+            var index = 0;
+            while (index < line.Length && char.IsDigit(line[index]))
+                index++;
+
+            return index > 0 && index + 1 < line.Length && (line[index] == '.' || line[index] == ')') && char.IsWhiteSpace(line[index + 1]);
         }
 
         /// <summary>
@@ -331,7 +370,8 @@ namespace OnRamp.Utility
             }
 
             // Deterministic output: LF line endings and exactly one trailing newline, UTF-8 without BOM (as per File.CreateText).
-            File.WriteAllText(path, tw.ToString().TrimEnd('\n') + "\n", new UTF8Encoding(false));
+            var content = tw.ToString().Replace("\r\n", "\n").Replace('\r', '\n');
+            File.WriteAllText(path, content.TrimEnd('\n') + "\n", new UTF8Encoding(false));
 
             foreach (var p in pdlist)
             {

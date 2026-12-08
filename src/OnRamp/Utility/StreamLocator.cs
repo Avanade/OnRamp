@@ -67,8 +67,8 @@ namespace OnRamp.Utility
         /// <summary>
         /// Gets a script and its resolved source, optionally continuing after a previous source.
         /// </summary>
-        internal static (StreamReader? StreamReader, string FileName, StreamSource? Source) GetScriptStreamReaderWithSource(string fileName, Assembly[] assemblies, StreamSource? afterSource = null) =>
-            GetStreamReaderWithSource(fileName, "Scripts", assemblies, YamlJsonExtensions, afterSource);
+        internal static (StreamReader? StreamReader, string FileName, StreamSource? Source) GetScriptStreamReaderWithSource(string fileName, Assembly[] assemblies, StreamSource? afterSource = null, string? fileSystemBaseDirectory = null) =>
+            GetStreamReaderWithSource(fileName, "Scripts", assemblies, YamlJsonExtensions, afterSource, fileSystemBaseDirectory);
 
         /// <summary>
         /// Identifies a file or embedded resource and its position in the probe order.
@@ -104,6 +104,11 @@ namespace OnRamp.Utility
             internal int ProbeIndex { get; }
 
             /// <summary>
+            /// Gets the file path for a filesystem source; otherwise, <see langword="null"/>.
+            /// </summary>
+            internal string? FilePath => _filePath;
+
+            /// <summary>
             /// Determines whether two sources identify the same file or assembly resource.
             /// </summary>
             internal bool HasSameIdentity(StreamSource other)
@@ -119,16 +124,16 @@ namespace OnRamp.Utility
         /// <summary>
         /// Gets content and its source while retaining the existing extension probe order.
         /// </summary>
-        private static (StreamReader? StreamReader, string FileName, StreamSource? Source) GetStreamReaderWithSource(string fileName, string? contentType, Assembly[]? assemblies, string[]? extensions, StreamSource? afterSource)
+        private static (StreamReader? StreamReader, string FileName, StreamSource? Source) GetStreamReaderWithSource(string fileName, string? contentType, Assembly[]? assemblies, string[]? extensions, StreamSource? afterSource, string? fileSystemBaseDirectory = null)
         {
-            var result = GetStreamReaderInternal(fileName, contentType, assemblies, afterSource);
+            var result = GetStreamReaderInternal(fileName, contentType, assemblies, afterSource, fileSystemBaseDirectory);
             if (result.StreamReader != null || extensions == null)
                 return (result.StreamReader, fileName, result.Source);
 
             foreach (var ext in extensions)
             {
                 var fn = $"{fileName}.{ext}";
-                result = GetStreamReaderInternal(fn, contentType, assemblies, afterSource);
+                result = GetStreamReaderInternal(fn, contentType, assemblies, afterSource, fileSystemBaseDirectory);
                 if (result.StreamReader != null)
                     return (result.StreamReader, fn, result.Source);
             }
@@ -139,7 +144,7 @@ namespace OnRamp.Utility
         /// <summary>
         /// Gets the specified content from the file system and then <paramref name="contentType"/> folder within the <paramref name="assemblies"/> until found.
         /// </summary>
-        private static (StreamReader? StreamReader, StreamSource? Source) GetStreamReaderInternal(string fileName, string? contentType, Assembly[]? assemblies, StreamSource? afterSource)
+        private static (StreamReader? StreamReader, StreamSource? Source) GetStreamReaderInternal(string fileName, string? contentType, Assembly[]? assemblies, StreamSource? afterSource, string? fileSystemBaseDirectory = null)
         {
             if (string.IsNullOrEmpty(fileName))
                 throw new ArgumentNullException(nameof(fileName));
@@ -150,7 +155,7 @@ namespace OnRamp.Utility
 
             if (!string.IsNullOrEmpty(contentType))
             {
-                fi = new FileInfo(Path.Combine(fi.DirectoryName, contentType, fi.Name));
+                fi = new FileInfo(Path.Combine(fileSystemBaseDirectory ?? fi.DirectoryName!, contentType, fi.Name));
                 if ((afterSource == null || afterSource.ProbeIndex < 1) && fi.Exists)
                 {
                     var source = new StreamSource(1, fi.FullName);
@@ -163,7 +168,11 @@ namespace OnRamp.Utility
                     var frn = ConvertFileNameToResourceName(fileName);
                     var ew = string.IsNullOrEmpty(contentType) ? ".{frn}" : $".{contentType}.{frn}";
                     var probeIndex = 2;
-                    foreach (var ass in new List<Assembly>(assemblies) { typeof(StreamLocator).Assembly })
+                    var probeAssemblies = assemblies.Distinct().ToList();
+                    if (!probeAssemblies.Contains(typeof(StreamLocator).Assembly))
+                        probeAssemblies.Add(typeof(StreamLocator).Assembly);
+
+                    foreach (var ass in probeAssemblies)
                     {
                         var currentIndex = probeIndex++;
                         if (afterSource != null && currentIndex <= afterSource.ProbeIndex)

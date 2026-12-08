@@ -40,6 +40,24 @@ namespace OnRamp.Test
         }
 
         /// <summary>
+        /// Verifies a case-insensitive category override retains the inherited canonical spelling.
+        /// </summary>
+        [Test]
+        public async Task DerivedCategoryOverridePreservesCanonicalName()
+        {
+            var config = new CaseOverrideCategoryConfig { Name = "Test" };
+            await config.PrepareAsync(config, config);
+
+            using var directory = new TestDirectory();
+            MarkdownDocumentationGenerator.Generate<CaseOverrideCategoryConfig>(directory: directory.DirectoryPath);
+            var markdown = File.ReadAllText(Path.Combine(directory.DirectoryPath, "CaseOverrideEntity.md"));
+
+            Assert.That(markdown, Does.Contain("## Key").And.Contain("Provides the overridden key configuration."));
+            Assert.That(markdown, Does.Not.Contain("## key"));
+            Assert.That(markdown, Does.Contain("[`Key`](#key)"));
+        }
+
+        /// <summary>
         /// Verifies duplicate category names (case-insensitive) within a single type are rejected on load and by both reference generators.
         /// </summary>
         [Test]
@@ -95,6 +113,13 @@ namespace OnRamp.Test
             [CodeGenProperty("Extra", Title = "The extra value.")]
             public string Extra { get; set; }
         }
+
+        /// <summary>
+        /// Re-declares the inherited category with different casing.
+        /// </summary>
+        [CodeGenClass("CaseOverrideEntity", Title = "Case override entity.")]
+        [CodeGenCategory("key", Title = "Provides the overridden key configuration.")]
+        private sealed class CaseOverrideCategoryConfig : EntityConfig { }
 
         /// <summary>
         /// Declares the same category twice (differing by case only).

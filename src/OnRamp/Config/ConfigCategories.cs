@@ -67,7 +67,14 @@ namespace OnRamp.Config
             {
                 var name = declarations[i].Category;
                 if (!declarations.Skip(i + 1).Any(x => StringComparer.OrdinalIgnoreCase.Equals(x.Category, name)))
-                    categories.Add(effective[name]);
+                {
+                    var metadata = effective[name];
+                    categories.Add(new CodeGenCategoryAttribute(name)
+                    {
+                        Title = metadata.Title,
+                        Description = metadata.Description
+                    });
+                }
             }
 
             var propertyMetadata = ConfigPropertyMetadata.Resolve(configType);

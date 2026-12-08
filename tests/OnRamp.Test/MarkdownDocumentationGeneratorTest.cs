@@ -77,6 +77,37 @@ namespace OnRamp.Test
         }
 
         /// <summary>
+        /// Provides CRLFs inside class and property metadata.
+        /// </summary>
+        [CodeGenClass("EmbeddedLineBreaks", Title = "Embedded line breaks.", Description = "Description one\r\nDescription two", Markdown = "## Details\r\nAdditional text.", ExampleMarkdown = "Example one\r\nExample two")]
+        [CodeGenCategory("Primary", Title = "Primary settings.", Description = "Category description one\r\nCategory description two")]
+        private sealed class EmbeddedLineBreakConfig : ReferenceRoot<EmbeddedLineBreakConfig>
+        {
+            /// <summary>
+            /// Gets or sets a property with a CRLF description.
+            /// </summary>
+            [JsonPropertyName("value")]
+            [CodeGenProperty("Primary", Title = "The value.", Description = "Property description one\r\nProperty description two")]
+            public string Value { get; set; }
+        }
+
+        /// <summary>
+        /// Provides a Setext heading that collides with a category name.
+        /// </summary>
+        [CodeGenClass("Setext", Title = "Setext headings.", Markdown = "Usage\n-----")]
+        [CodeGenCategory("Usage")]
+        [CodeGenCategory("Other")]
+        private sealed class SetextHeadingConfig : ReferenceRoot<SetextHeadingConfig>
+        {
+            /// <summary>
+            /// Gets or sets a property documented in the Usage category.
+            /// </summary>
+            [JsonPropertyName("value")]
+            [CodeGenProperty("Usage", Title = "The value.")]
+            public string Value { get; set; }
+        }
+
+        /// <summary>
         /// Verifies repeated heading slugs receive GitHub's page-order numeric suffixes, including when a suffixed slug already exists.
         /// </summary>
         [Test]
@@ -131,9 +162,22 @@ namespace OnRamp.Test
         {
             var method = typeof(MarkdownDocumentationGenerator).GetMethod("GetMarkdownHeadings", BindingFlags.Static | BindingFlags.NonPublic);
             Assert.That(method, Is.Not.Null);
-            var markdown = "# One\r\n#NotHeading\n   ## Two ##\n    # Indented code\n```yaml\n# Fenced\n```\n~~~~\n## Fenced too\n~~~\n~~~~\n####### Seven\n###### Six #notclosing";
+            var markdown = "# One\r\n#NotHeading\n   ## Two ##\n    # Indented code\n```yaml\n# Fenced\n```\n~~~~\n## Fenced too\n~~~\n~~~~\n####### Seven\n###### Six #notclosing\nUsage\n-----\nMulti\nline\n===\n* * *\n- item\n---";
             var headings = ((IEnumerable<string>)method.Invoke(null, new object[] { markdown })).ToArray();
-            Assert.That(headings, Is.EqualTo(new[] { "One", "Two", "Six #notclosing" }));
+            Assert.That(headings, Is.EqualTo(new[] { "One", "Two", "Six #notclosing", "Usage", "Multi line" }));
+        }
+
+        /// <summary>
+        /// Verifies Setext headings take part in duplicate anchor allocation.
+        /// </summary>
+        [Test]
+        public void GenerateCategoryAnchorsAfterSetextHeading()
+        {
+            using var directory = new TestDirectory();
+            MarkdownDocumentationGenerator.Generate<SetextHeadingConfig>(directory: directory.DirectoryPath);
+            var markdown = File.ReadAllText(Path.Combine(directory.DirectoryPath, "Setext.md"));
+
+            Assert.That(markdown, Does.Contain("[`Usage`](#usage-1)"));
         }
 
         /// <summary>
@@ -186,6 +230,22 @@ namespace OnRamp.Test
             Assert.That(bytes[0], Is.Not.EqualTo(0xEF));
             Assert.That(markdown, Does.Not.Contain("\r"));
             Assert.That(markdown, Does.EndWith("\n").And.Not.EndWith("\n\n"));
+        }
+
+        /// <summary>
+        /// Verifies embedded CRLFs from metadata are normalized along with writer-generated line endings.
+        /// </summary>
+        [Test]
+        public void GenerateNormalizesEmbeddedLineEndings()
+        {
+            using var directory = new TestDirectory();
+            MarkdownDocumentationGenerator.Generate<EmbeddedLineBreakConfig>(directory: directory.DirectoryPath);
+            var markdown = File.ReadAllText(Path.Combine(directory.DirectoryPath, "EmbeddedLineBreaks.md"));
+
+            Assert.That(markdown, Does.Not.Contain("\r"));
+            Assert.That(markdown, Does.Contain("Description one\nDescription two"));
+            Assert.That(markdown, Does.Contain("Example one\nExample two"));
+            Assert.That(markdown, Does.Contain("Property description one\nProperty description two"));
         }
 
         /// <summary>

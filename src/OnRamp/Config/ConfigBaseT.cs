@@ -184,19 +184,24 @@ namespace OnRamp.Config
             {
                 var propertyMetadata = ConfigPropertyMetadata.Resolve(entity.GetType());
                 ApplyDefaultValues(entity, propertyMetadata);
+                var uniqueProperties = new HashSet<PropertyInfo>();
                 foreach (var pi in entity.GetType().GetProperties())
                 {
                     var scalar = pi.GetCustomAttribute<CodeGenPropertyAttribute>();
                     var collection = pi.GetCustomAttribute<CodeGenPropertyCollectionAttribute>();
                     var map = pi.GetCustomAttribute<CodeGenPropertyMapAttribute>();
                     (scalar, collection, map) = propertyMetadata.Apply(pi, scalar, collection, map);
-                    if (scalar?.IsUnique == true && !dict.ContainsKey(pi))
-                        dict.Add(pi, []);
+                    if (scalar?.IsUnique == true)
+                    {
+                        uniqueProperties.Add(pi);
+                        if (!dict.ContainsKey(pi))
+                            dict.Add(pi, []);
+                    }
                 }
 
                 foreach (var kvp in dict)
                 {
-                    if (!kvp.Key.DeclaringType!.IsInstanceOfType(entity))
+                    if (!uniqueProperties.Contains(kvp.Key))
                         continue;
 
                     var val = kvp.Key.GetValue(entity);
@@ -241,19 +246,24 @@ namespace OnRamp.Config
                 entity.SetMapEntry(propertyName, key);
                 var propertyMetadata = ConfigPropertyMetadata.Resolve(entity.GetType());
                 ApplyDefaultValues(entity, propertyMetadata);
+                var uniqueProperties = new HashSet<PropertyInfo>();
                 foreach (var pi in entity.GetType().GetProperties())
                 {
                     var scalar = pi.GetCustomAttribute<CodeGenPropertyAttribute>();
                     var collection = pi.GetCustomAttribute<CodeGenPropertyCollectionAttribute>();
                     var mapMetadata = pi.GetCustomAttribute<CodeGenPropertyMapAttribute>();
                     (scalar, collection, mapMetadata) = propertyMetadata.Apply(pi, scalar, collection, mapMetadata);
-                    if (scalar?.IsUnique == true && !unique.ContainsKey(pi))
-                        unique.Add(pi, []);
+                    if (scalar?.IsUnique == true)
+                    {
+                        uniqueProperties.Add(pi);
+                        if (!unique.ContainsKey(pi))
+                            unique.Add(pi, []);
+                    }
                 }
 
                 foreach (var kvp in unique)
                 {
-                    if (!kvp.Key.DeclaringType!.IsInstanceOfType(entity))
+                    if (!uniqueProperties.Contains(kvp.Key))
                         continue;
 
                     var value = kvp.Key.GetValue(entity);
