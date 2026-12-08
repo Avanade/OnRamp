@@ -15,6 +15,7 @@ Represents the **NuGet** versions.
 - *Enhancement:* Same-name script inheritance continues from the next lookup source, enabling local and assembly-embedded overrides to extend the original script.
 - *Fixed:* Script inheritance cycles and same-name inheritance without a later source now produce clear errors instead of unbounded recursion.
 - *Enhancement:* Added the opt-in `PrepareChildAsync` helper for added child configurations, including root/parent context and protection against duplicate helper preparation in the same pass.
+- *Fixed:* Markdown property-category links now use GitHub-compatible lowercase heading slugs, including multi-word and punctuated categories, without changing heading text.
 
 ## v2.4.0
 - *Enhancement:* Added explicitly invoked `ConfigBase.RequireText` and `ConfigBase.RejectUnknownProperties` instance guards with qualified diagnostics. Existing mandatory, options, and extension-property behavior is unchanged.

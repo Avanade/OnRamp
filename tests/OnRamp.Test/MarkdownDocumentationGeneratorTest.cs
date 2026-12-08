@@ -1,4 +1,5 @@
-﻿using OnRamp.Test.Config;
+﻿using OnRamp.Config;
+using OnRamp.Test.Config;
 using OnRamp.Scripts;
 using OnRamp.Utility;
 using NUnit.Framework;
@@ -7,6 +8,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Reflection;
+using System.Text.Json.Serialization;
 
 namespace OnRamp.Test
 {
@@ -16,6 +19,63 @@ namespace OnRamp.Test
     [TestFixture]
     public class MarkdownDocumentationGeneratorTest
     {
+        /// <summary>
+        /// Verifies heading slugs retain letters and digits, remove punctuation, and preserve each space.
+        /// </summary>
+        [TestCase("Primary", "primary")]
+        [TestCase("Entity Framework", "entity-framework")]
+        [TestCase("By-Convention", "by-convention")]
+        [TestCase("Foo_Bar", "foo_bar")]
+        [TestCase("A (B)", "a-b")]
+        [TestCase("Trim Me ", "trim-me")]
+        [TestCase("  Trim Me  ", "trim-me")]
+        [TestCase("A  B", "a--b")]
+        [TestCase("A - B", "a---b")]
+        [TestCase("`A` & B!", "a--b")]
+        [TestCase("TITLE", "title")]
+        [TestCase("\u00c9cole \u4e2d\u6587 \u0661", "\u00e9cole-\u4e2d\u6587-\u0661")]
+        [TestCase("\U00010400 \U0001D7D8", "\U00010428-\U0001D7D8")]
+        [SetCulture("tr-TR")]
+        public void HeadingAnchorsMatchGitHub(string heading, string expected)
+        {
+            var method = typeof(MarkdownDocumentationGenerator).GetMethod("ToMarkdownAnchor", BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.That(method, Is.Not.Null);
+            Assert.That(method.Invoke(null, new object[] { heading }), Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// Verifies category links use heading slugs while the displayed headings remain unchanged.
+        /// </summary>
+        [Test]
+        public void GenerateCategoryAnchors()
+        {
+            using var directory = new TestDirectory();
+            MarkdownDocumentationGenerator.Generate<CategoryAnchorConfig>(directory: directory.DirectoryPath);
+            var markdown = File.ReadAllText(Path.Combine(directory.DirectoryPath, "Anchors.md"));
+
+            Assert.That(markdown, Does.Contain("[`Entity Framework`](#entity-framework)"));
+            Assert.That(markdown, Does.Not.Contain("](#Entity Framework)"));
+            Assert.That(markdown, Does.Contain("[`By-Convention`](#by-convention)"));
+            Assert.That(markdown, Does.Contain("[`Primary`](#primary)"));
+            Assert.That(markdown, Does.Contain("## Entity Framework").And.Contain("## By-Convention"));
+        }
+
+        /// <summary>
+        /// Provides multi-word and hyphenated categories alongside an inherited single-word category.
+        /// </summary>
+        [CodeGenClass("Anchors", Title = "Category anchors.")]
+        [CodeGenCategory("Entity Framework")]
+        [CodeGenCategory("By-Convention")]
+        private sealed class CategoryAnchorConfig : ReferenceRoot<CategoryAnchorConfig>
+        {
+            /// <summary>
+            /// Gets or sets a property documented in the multi-word category.
+            /// </summary>
+            [JsonPropertyName("entityName")]
+            [CodeGenProperty("Entity Framework", Title = "The entity name.")]
+            public string EntityName { get; set; }
+        }
+
         /// <summary>
         /// Verifies generated script documentation describes tags and gen-once search scope.
         /// </summary>

@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text;
 using System.Text.Json.Serialization;
 
 namespace OnRamp.Utility
@@ -47,6 +48,28 @@ namespace OnRamp.Utility
 
                 return name;
             }
+        }
+
+        /// <summary>
+        /// Converts heading text to a GitHub-compatible anchor without collapsing spaces or hyphens.
+        /// </summary>
+        internal static string ToMarkdownAnchor(string heading)
+        {
+            var text = heading.Trim().ToLowerInvariant();
+            var anchor = new StringBuilder(text.Length);
+            for (var i = 0; i < text.Length; i++)
+            {
+                if (char.IsLetterOrDigit(text, i))
+                {
+                    anchor.Append(text[i]);
+                    if (char.IsHighSurrogate(text[i]))
+                        anchor.Append(text[++i]);
+                }
+                else if (text[i] is ' ' or '-' or '_')
+                    anchor.Append(text[i] == ' ' ? '-' : text[i]);
+            }
+
+            return anchor.ToString();
         }
 
         /// <summary>
@@ -147,7 +170,7 @@ namespace OnRamp.Utility
 
                 foreach (var cat in cats)
                 {
-                    tw.WriteLine($"[`{cat.Category}`](#{cat.Category.Replace(".", "")}) | {cat.Title}");
+                    tw.WriteLine($"[`{cat.Category}`](#{ToMarkdownAnchor(cat.Category)}) | {cat.Title}");
                 }
 
                 tw.WriteLine();

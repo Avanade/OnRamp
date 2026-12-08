@@ -17,8 +17,8 @@ The `Entity` object supports a number of properties that control the generated c
 
 Category | Description
 -|-
-[`Key`](#Key) | Provides the _Key_ configuration.
-[`Collection`](#Collection) | Provides related child (hierarchical) configuration.
+[`Key`](#key) | Provides the _Key_ configuration.
+[`Collection`](#collection) | Provides related child (hierarchical) configuration.
 
 The properties with a bold name are those that are more typically used (considered more important).
 
