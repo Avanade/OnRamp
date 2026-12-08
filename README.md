@@ -77,6 +77,22 @@ Attribute | Description
 [`CodeGenPropertyCollectionAttribute`](./src/OnRamp/Config/CodeGenPropertyCollectionAttribute.cs) | Defines validation (`IsMandatory`) and documentation for a collection property.
 [`CodeGenPropertyMapAttribute`](./src/OnRamp/Config/CodeGenPropertyMapAttribute.cs) | Defines mandatory and documentation metadata for a string-keyed map of configuration objects.
 [`CodeGenJsonType`](./src/OnRamp/Config/CodeGenJsonType.cs) | Defines explicit non-null scalar types for generated references through `CodeGenPropertyAttribute.JsonTypes` or `CodeGenPropertyCollectionAttribute.ItemJsonTypes`; does not change runtime validation.
+[`CodeGenReplaceAttribute`](./src/OnRamp/Config/CodeGenReplaceAttribute.cs) | Declares a derived configuration type to use throughout a root configuration graph or for a specific property.
+[`CodeGenOverridePropertyAttribute`](./src/OnRamp/Config/CodeGenOverridePropertyAttribute.cs) | Overrides documentation and validation metadata, or appends valid values to an existing string property's options, without redeclaring it.
+
+Configuration types and their metadata can be extended without redeclaring the hierarchy; see [Personalization](#personalization) for type replacements, overrides, and examples.
+
+Added child configurations must be prepared explicitly. For a single optional child, call the protected `PrepareChildAsync` helper from your configuration's `PrepareAsync` override:
+
+```csharp
+protected override async Task PrepareAsync()
+{
+    await base.PrepareAsync().ConfigureAwait(false);
+    Primary = await PrepareChildAsync(Primary).ConfigureAwait(false);
+}
+```
+
+The helper preserves nulls and supplies the current root and owner as the child's parent. It skips a child already successfully prepared with that same root and parent during the current preparation pass, including one prepared by a base implementation. A later preparation pass validates and prepares the child again; calling the child's public `PrepareAsync` directly also always prepares it. No child properties are traversed automatically. The child configuration's declared root and parent types must accept the current root and owner. Attempting to prepare a child that is already being prepared fails explicitly.
 
 For a map of configuration objects, annotate the property and prepare it from `PrepareAsync`:
 
@@ -173,7 +189,7 @@ properties:
 
 ### Templates
 
-Once the code-gen configuration data source has been defined, one or more templates will be required to define the artefact output. These templates are defined using [Handlebars](https://handlebarsjs.com/guide/) syntax. Template files can either be added as an embedded resource within a folder named `Templates` (primary), or referenced directly on the file system (secondary), to enable runtime access.
+Once the code-gen configuration data source has been defined, one or more templates will be required to define the artefact output. These templates are defined using [Handlebars](https://handlebarsjs.com/guide/) syntax. Template files can be referenced on the file system or added as embedded resources under `Templates`; file-system matches take precedence.
 
 Additionally, Handlebars has been [extended](./src/OnRamp/Utility/HandlebarsHelpers.cs) to add additional capabilities beyond what is available [natively](https://handlebarsjs.com/guide/builtin-helpers.html) to further enable the required generated output. _Note_ that where any of the following documented functions denote `String.Format` will result in the usage of the .NET [`String.Format`](https://docs.microsoft.com/en-us/dotnet/api/system.string.format) where the first argument is the format, and the remainder are considered the arguments referenced by the format.
 
@@ -260,7 +276,7 @@ Example usage is as follows:
 
 ### Scripts
 
-To orchestrate the code generation, in terms of the [Templates](#Templates) to be used, a YAML-based script-like file is used. Script files can either be added as an embedded resource within a folder named `Scripts` (primary), or referenced directly on the file system (secondary), to enable runtime access.
+To orchestrate the code generation, in terms of the [Templates](#Templates) to be used, a YAML-based script-like file is used. Script files can be referenced on the file system or added as embedded resources under `Scripts`; file-system matches take precedence.
 
 <br/>
 
@@ -271,9 +287,13 @@ The following are the root [`CodeGenScript`](./src/OnRamp/Scripts/CodeGenScript.
 Property | Description
 -|-
 `configType` | The expected .NET [Configuration](#Configuration) root node `Type` name (as used by [`Type.GetType`](https://docs.microsoft.com/en-us/dotnet/api/system.type.gettype#System_Type_GetType_System_String_)). This ensures that the code generator will only be executed with the specified configuration source.
-`inherits` | A script file can inherit the script configuration from one or more parent script files specified by a script name array. This is intended to simplify/standardize the addition of additional artefact generation without the need to repeat.
+`inherits` | A script file can inherit the script configuration from one or more parent script files specified by a script name array. An inherited script may target the same configuration root or a base type of the inheriting script's root; this allows a derived configuration project to reuse generators authored for its base configuration. A script targeting a derived type cannot be inherited by a base-root script.
 `editorType` | The .NET `Type` name (as used by [`Type.GetType`](https://docs.microsoft.com/en-us/dotnet/api/system.type.gettype#System_Type_GetType_System_String_)) that provides an opportunity to modify the loaded configuration. The `Type` must implement [`IConfigEditor`](./src/OnRamp/Config/IConfigEditor.cs). This enables runtime changes to configuration where access to the underlying source code for the configuration is unavailable; see [Personalization](#Personalization).
 `generators` | A collection of none of more scripted generators.
+
+For each script filename candidate, OnRamp probes the specified file path, then `{directory}/Scripts/{name}`, then embedded resources in the supplied assembly order, and finally OnRamp's own assembly. A local `Scripts/{name}` therefore takes precedence over every assembly, including an extension assembly. When no extension is supplied, the exact name is tried first, then `.yaml`, `.yml`, `.json`, and `.jsn` in that order; each candidate is checked across the sources before trying the next extension.
+
+An `inherits` entry with the same logical name as its declaring script continues probing **after** the declaring source. For example, an extension assembly's `Scripts/Database.yaml` can specify `inherits: [ Database.yaml ]` to inherit the next assembly's copy; chains across multiple sources are supported. Logical-name comparison is case-insensitive (file-system lookup still follows the file system's case rules), and `Database` matches `Database.yaml` through extension probing. An unqualified name is compared with the declaring script's filename; qualified names are compared as paths. Different-name inheritance starts at the beginning of the probe order. Inherited generators are inserted before the declaring script's generators. If no later source supplies a same-name parent, or an inheritance cycle is encountered, OnRamp throws a `CodeGenException`.
 
 <br/>
 
@@ -288,10 +308,20 @@ Attribute | Description
 `file` | The name of the file (artefact) that will be generated; this also supports _Handlebars_ syntax to enable runtime computation.
 `directory` | This is the sub-directory (path) where the file (artefact) will be generated; this also supports _Handlebars_ syntax to enable runtime computation.
 `genOnce` | This boolean (`true`/`false`) indicates whether the file is to be only generated once; i.e. only created where it does not already exist (optional).
-`genOncePattern` | The file name pattern to search, including wildcards, to validate if the file (artefact) already exists (where `genOnce` is `true`). This is optional and where not specified will default to `file`. This is useful in scenarios where the file name is not fixed; for example, contains date and time. 
+`genOncePattern` | The rendered file pattern used to find an existing artefact when `genOnce` is `true`. Defaults to `file`. Existing patterns search only the target directory; prefix with `**/` (or `**\`) to search recursively. A relative directory, such as `archive/*.sql`, searches that directory non-recursively. Both separators are supported; rooted paths and `..` traversal are rejected. The ordinal-first match causes generation to be skipped.
+`tags` | An optional collection of free-form, case-insensitive artefact tags. Each generator item keeps its declared tags, including through script inheritance.
 `text` | The text written to the log / console to enable additional context (optional).
 
 Any other YAML properties specified will be automatically passed in as runtime parameters (name/value pairs); see [`IRootConfig.RuntimeParameters`](./src/OnRamp/Config/IRootConfig.cs).
+
+For example, a migration generator can avoid recreating a migration after it has been moved into an archive subdirectory:
+
+```yaml
+generators:
+- { type: '...', template: CreateOutboxTable_sql, file: '{{Timestamp}}-01-create-{{lower OutboxSchema}}-outbox-table.sql', directory: Migrations, genOnce: true, genOncePattern: '**/*-01-create-{{lower OutboxSchema}}-outbox-table.sql', tags: [ migration ] }
+```
+
+Only a leading `**/` enables recursion; wildcard directory components elsewhere are not supported. Combining it with a relative directory, such as `**/archive/*.sql`, searches recursively within the target's `archive` directory. A skipped gen-once artefact is neither compared nor rewritten.
 
 <br/>
 
@@ -323,18 +353,44 @@ public class PropertyGenerator : CodeGeneratorBase<EntityConfig, PropertyConfig>
 
 ## Code-generation
 
-To enable code-generation the [`CodeGenerator`](./src/OnRamp/CodeGenerator.cs) is used. The constructor for this class takes a [`CodeGeneratorArgs`](./src/OnRamp/CodeGeneratorArgs.cs) that specifies the key input, such as the [script](#Scripts) file name. The additional argument properties enable additional capabilities within. The `CodeGenerator` constructor will ensure that the underlying script configuration is valid before continuing.
+To enable code-generation, create a [`CodeGenerator`](./src/OnRamp/CodeGenerator.cs) using `CreateAsync` and [`CodeGeneratorArgs`](./src/OnRamp/CodeGeneratorArgs.cs), including the [script](#Scripts) file name. Creation loads and validates the script configuration.
 
-To perform the code-generation the `Generate` method is invoked passing the [configuration](#Configuration) file input. The configuration is initially parsed and validated, then each of the _generators_ described within the corresponding _script_ file are instantiated, the configuration data selected and iterated, then passed into the [`HandlebarsCodeGenerator`](./src/OnRamp/Utility/HandlebarsCodeGenerator.cs) to perform the code-generation proper against the scripted _template_. A [`CodeGenStatistics`](./src/OnRamp/CodeGenStatistics.cs) is returned providing basic statistics from the code-generation execution.
+To perform code-generation, invoke `GenerateAsync` with the [configuration](#Configuration) file input. The configuration is initially parsed and validated, then each of the _generators_ described within the corresponding _script_ file are instantiated, the configuration data selected and iterated, then passed into the [`HandlebarsCodeGenerator`](./src/OnRamp/Utility/HandlebarsCodeGenerator.cs) to perform the code-generation proper against the scripted _template_. A [`CodeGenStatistics`](./src/OnRamp/CodeGenStatistics.cs) is returned providing counts and per-artefact outcomes from the code-generation execution.
 
-The `CodeGenerator` can be inherited to further customize; with the `OnBeforeScript`, `OnCodeGenerated`, and `OnAfterScript` methods available for override.
+The `CodeGenerator` can be inherited to further customize; `OnConfigurationLoad`, `OnBeforeScript`, `OnCodeGenerated`, `OnArtefactProcessed`, and `OnAfterScript` are available for override. Existing overrides of `OnCodeGenerated` should call the base implementation to retain built-in writing, statistics, and outcome notifications.
 
 An example is as follows:
 
 ``` csharp
-var cg = new CodeGenerator(new CodeGeneratorArgs("Script.yaml") { Assemblies = new Assembly[] { typeof(Program).Assembly } });
-var stats = cg.Generate("Configuration.yaml");
+var args = new CodeGeneratorArgs("Script.yaml").AddAssembly(typeof(Program).Assembly);
+var cg = await CodeGenerator.CreateAsync(args);
+var stats = await cg.GenerateAsync("Configuration.yaml");
 ```
+
+### Artefact outcomes and run options
+
+`CodeGenStatistics.Artefacts` lists every processed artefact in generation order. Each immutable `CodeGenArtefact` exposes its `Script`, target `FullPath`, `Outcome` (`NotChanged`, `Created`, `Updated`, or `GenOnceSkipped`), `IsGenOnce`, `IsSimulation`, and a read-only snapshot of its `Tags`; generated content is not retained. Tags are deduplicated using ordinal case-insensitive comparison. Use the same comparer when filtering them:
+
+```csharp
+var createdMigrations = stats.Artefacts
+    .Where(a => a.Outcome == CodeGenOutcome.Created && !a.IsSimulation
+        && a.Tags.Contains("migration", StringComparer.OrdinalIgnoreCase))
+    .Select(a => a.FullPath)
+    .ToList();
+```
+
+For `GenOnceSkipped`, `MatchedPath` identifies the existing file that prevented generation; `FullPath` remains the path that would have been written. `GenOnceSkippedCount` is included in formatted statistics only when nonzero. `Add` combines both counts and artefacts. Simulation reports the would-be outcomes with `IsSimulation = true` but writes nothing. `ExpectNoChanges` still throws before writing a changed artefact and does not record or notify that offending artefact.
+
+`CodeGeneratorArgsBase` implements the optional `ICodeGeneratorRunOptions` interface:
+
+```csharp
+args.IsVerbose = true;
+args.ArtefactProcessed = artefact => Console.WriteLine($"{artefact.Outcome}: {artefact.FullPath}");
+```
+
+After recording an artefact and its count in the script's statistics, OnRamp calls the protected virtual `OnArtefactProcessed(CodeGenArtefact, CodeGenStatistics)` hook, then the optional `ArtefactProcessed` callback. This is a callback property, not an event. Exceptions from either notification propagate to the caller.
+
+The existing `ICodeGeneratorArgs` and `ICodeGeneratorDbArgs` contracts are unchanged. Direct third-party implementations need not implement the new interface; absent options mean quiet logging and no callback. Copying arguments copies optional settings when present and resets them to those defaults otherwise.
 
 <br/>
 
@@ -360,7 +416,10 @@ Options:
   -cv|--connection-varname  Database connection string environment variable name.
   -enc|--expect-no-changes  Indicates to expect _no_ changes in the artefact output (e.g. error within build pipeline).
   -sim|--simulation         Indicates whether the code-generation is a simulation (i.e. does not create/update any artefacts).
+  -v|--verbose              Indicates verbose logging; lists all templates/artefacts, including those unchanged or skipped.
 ```
+
+By default, a template header is logged once, immediately before its first `Created` or `Updated` line, and its statistics are logged only if it created or updated something. Scripts that only leave files unchanged or skip gen-once files produce no per-script output. The console's overall summary/footer is always logged. Enable `-v` / `--verbose` (or `ICodeGeneratorRunOptions.IsVerbose`) for every template header and statistics line, plus `Skipped (genOnce)` lines identifying both the target and matched file. Existing `OnBeforeScript` and `OnAfterScript` overrides are still invoked for every script.
 
 The recommended approach is to [invoke](#Invoke) the _OnRamp_ capabilities directly and include the required _Scripts_ and _Templates_ as embedded resources to be easily referenced at runtime. Otherwise, the capabilities can be [inherited](#Inherit) and overridden to enhance the experience.
 
@@ -395,16 +454,154 @@ Method | Description
 `OnValidation` | Invoked after command parsing is complete and before the underlying code-generation. This provides an opportunity to perform additional validation on the command-line commands and options.
 `OnCodeGeneration` | Invoked to instantiate and run a [`CodeGenerator`](./src/OnRamp/CodeGenerator.cs) using the [`CodeGeneratorArgs`](./src/OnRamp/CodeGeneratorArgs.cs) returning the corresponding [`CodeGenStatistics`](./src/OnRamp/CodeGenStatistics.cs). This provides an opportunity to fully manage / orchestrate the code-generation.
 
-For an example of advanced usage, see [`Beef.CodeGen.Core`](https://github.com/Avanade/Beef/blob/master/tools/Beef.CodeGen.Core/CodeGenConsole.cs) that uses this capability as the basis for its code-generation. 
+For an example of advanced usage, see [`CoreEx.CodeGen`](https://github.com/Avanade/CoreEx/blob/main/src/CoreEx.CodeGen/CodeGenConsole.cs), which uses this capability for its code-generation.
 
 
 <br/>
 
 ## Personalization
 
-To enable consumers of a code-generator to personalize, and/or override, the published code-generation behaviour the [Scripts](#Scripts) and [Templates](#Templates) can be overridden. This will avoid the need for a consumer to clone the solution and update unless absolutely neccessary. This is achieved by passing in `Assembly` references which contain embedded resources of the same name; the underlying [`CodeGenerator`](./src/OnRamp/CodeGenerator.cs) will use these and fall back to the original version where not overridden.
+Consumers can extend a generator from another project without cloning it. Choose the mechanism that fits:
 
-There is _no_ means to extend the underlying configuration .NET types directly. However, as all the configuration types inherit from [`ConfigBase`](./src/OnRamp/Config/ConfigBase.cs) the `ExtraProperties` hash table is populated with any additional configurations during the deserialization process. These values can then be referenced direcly within the Templates as required. To perform further changes to the configuration at runtime an [`IConfigEditor`](./src/OnRamp/Config/IConfigEditor.cs) can be added and then referenced from within the corresponding `Scripts` file; it will then be invoked during code generation enabling further changes to occur. The `ConfigBase.CustomProperties` hash table is further provided to enable custom properties to be set and referenced in a consistent manner.
+| Need | Mechanism |
+|---|---|
+| Add typed configuration properties or specialize a child type | Derive the types and declare `CodeGenReplace` on the derived root. |
+| Change inherited metadata, defaults, or allowed options | Use `CodeGenOverrideProperty` on the derived configuration type. |
+| Change an inherited category's title or description | Re-declare the same `CodeGenCategory` name on the derived type. |
+| Reuse or customize generators and templates | Inherit a base script or override its script/template resources. |
+| Add untyped input or computed values | Use `ExtraProperties`, `CustomProperties`, or an `IConfigEditor`. |
+
+### Extend typed configuration
+
+Suppose a base project defines `EntityConfig` with `List<PropertyConfig> Properties`, as in [`OnRamp.Test`](./tests/OnRamp.Test/Config/EntityConfig.cs). In a project referencing it, derive the nested type and root:
+
+```csharp
+[CodeGenClass("DatabaseProperty", Title = "Database property.")]
+[CodeGenOverrideProperty(nameof(PropertyConfig.Type),
+    Description = "The database property type.",
+    AppendOptions = new[] { "datetime" },
+    DefaultValue = "datetime")]
+public class DatabasePropertyConfig : PropertyConfig
+{
+    [JsonPropertyName("columnName")]
+    [CodeGenProperty("Key", Title = "The database column name.")]
+    public string? ColumnName { get; set; }
+}
+
+[CodeGenReplace(typeof(PropertyConfig), typeof(DatabasePropertyConfig))]
+public class DatabaseEntityConfig : EntityConfig
+{
+}
+```
+
+Inheriting `PropertyConfig` alone does not change `List<PropertyConfig>`: the replacement declaration tells OnRamp which concrete type to create. It applies to direct child properties, collection items, and map values declared as `PropertyConfig`. Declarations are gathered from the root class hierarchy; replacements can be chained, but conflicting sibling replacements are rejected. Replacement types must be concrete derived `ConfigBase` types with public parameterless constructors. Select the root through the script's `configType`; the root itself cannot be replaced.
+
+For example, the derived root can load this YAML; the item is a `DatabasePropertyConfig`, and its `Type` defaults to `datetime`:
+
+```yaml
+name: Person
+properties:
+  - name: Created
+    columnName: created_at
+```
+
+The base property and collection declarations remain unchanged. Consequently, C# code accessing a replacement-specific member through a base-typed property needs a cast or pattern match. Similarly, `Root` and `Parent` retain their declared generic types. Handlebars sees runtime objects, so a template operating on an entity can use:
+
+```handlebars
+{{#each Properties}}{{Name}}: {{ColumnName}}{{/each}}
+```
+
+Existing templates and generators do not automatically implement behavior for new properties or option values; update or override them where needed.
+
+### Scope a replacement to one property
+
+When the same child type is used in several places, add both `OwnerType` and the CLR `PropertyName` to restrict the mapping:
+
+```csharp
+[CodeGenReplace(typeof(PropertyConfig), typeof(DatabasePropertyConfig),
+    OwnerType = typeof(EntityConfig),
+    PropertyName = nameof(EntityConfig.Properties))]
+public class DatabaseEntityConfig : EntityConfig
+{
+}
+```
+
+The scope identifies an owner type and property, not a JSON path; it applies to every instance of that owner and its derived types. It supports direct children, collection items, and string-keyed map values. For the same source type, a scoped mapping wins over a root-wide mapping, and a more-derived owner scope wins over a base-owner scope. Scoped and root-wide mappings can participate in the same replacement chain.
+
+The property must have a `JsonPropertyName` and exactly one code-generation property shape attribute. It cannot be ignored or use a custom converter on the owner, property, property type, or child/item/value type. When different effective types coexist in generated references, give them distinct `CodeGenClass.Name` values to avoid schema and Markdown name collisions.
+
+### Override metadata and defaults
+
+Place `CodeGenOverrideProperty` on the derived configuration class, using the existing CLR property name. It supports `Title`, `Description`, and `Markdown` (collection/map properties), `IsMandatory` and `IsImportant`, and scalar-property `IsUnique`. Boolean overrides use `CodeGenBooleanOverride.Enabled`, `Disabled`, or `Unchanged`. Overrides are applied from base to derived types; use one declaration per property on each class.
+
+For example, `[CodeGenOverrideProperty(nameof(PropertyConfig.Name), IsMandatory = CodeGenBooleanOverride.Disabled)]` makes that inherited property optional on the derived type without redeclaring it.
+
+`AppendOptions` extends a readable string property's existing non-empty `Options` list without overriding the property. Original options come first, then additions from base to derived; duplicates are removed using case-sensitive comparison. It does not replace or remove existing options.
+
+`DefaultValue` replaces the property's declared [`DefaultValueAttribute`](https://learn.microsoft.com/dotnet/api/system.componentmodel.defaultvalueattribute), including an explicit `null`. During preparation, non-null defaults are applied only to writable properties whose current value is null, before mandatory/options validation and the protected `PrepareAsync` override. Existing values, non-nullable value types, and read-only properties are not replaced. An explicit null suppresses an inherited declared default but does not stop custom preparation code from setting a value. Collection/map uniqueness checks also see the effective defaults. Starting with v2.5.0, declared defaults affect runtime preparation as well as references; review existing defaults if that changes your configuration's behavior.
+
+Runtime validation, JSON Schema, Markdown, and Markdown property callbacks use the effective metadata. The generators describe metadata, not arbitrary behavior implemented in `PrepareAsync`.
+
+### Categories
+
+`CodeGenCategory` declarations are inherited, so a derived type documents its base categories plus any it adds, most-derived first. To change an inherited category's `Title` or `Description`, re-declare the same name on the derived type; the derived declaration replaces the inherited one, keeping the inherited category's position, rather than producing a second section. Category names are compared case-insensitively for this, and declaring the same name twice on one type is an error. Every documented property must reference a declared category by its exact (case-sensitive) name; otherwise, preparation and the JSON Schema/Markdown generators throw an `InvalidOperationException` instead of silently omitting the property from the documentation.
+
+### Use the extended root
+
+Choose the derived root in a new script and inherit the base script by name:
+
+```yaml
+configType: Example.Extensions.DatabaseEntityConfig, Example.Extensions
+inherits: [ BaseEntity.yaml ]
+```
+
+The inherited script's `configType` must be the same as, or a base type of, the new root; the reverse and unrelated types are rejected. Base-root generators can run with the derived root. Add any new generators to the new script as needed.
+
+Configure resource lookup with the extension assembly before the base assembly:
+
+```csharp
+var args = new CodeGeneratorArgs("DatabaseEntity.yaml", "person.yaml")
+    .AddAssembly(typeof(DatabaseEntityConfig).Assembly, typeof(EntityConfig).Assembly);
+var generator = await CodeGenerator.CreateAsync(args);
+await generator.GenerateAsync();
+```
+
+Place embedded scripts and templates under `Scripts` and `Templates`, respectively. An extension can instead name its script `DatabaseEntity.yaml` and specify `inherits: [ DatabaseEntity.yaml ]` to inherit the next copy from the base assembly. Local files take precedence, so check for a local `Scripts/DatabaseEntity.yaml` if a different override loads than expected. See [Scripts](#scripts) for the full probe and inheritance rules.
+
+Generate references from the derived root to include its effective replacement types and metadata:
+
+```csharp
+JsonSchemaGenerator.Generate<DatabaseEntityConfig>("database-entity.schema.json");
+MarkdownDocumentationGenerator.Generate<DatabaseEntityConfig>(directory: "docs");
+```
+
+Create the documentation directory first. Reference generation does not construct or prepare configuration objects. `CodeGenerator` applies replacements when loading JSON or YAML. For direct `System.Text.Json` deserialization, use `OnRamp.Utility.JsonSerializer.CreateOptions(typeof(DatabaseEntityConfig))`; the default serializer options alone do not apply the root's mappings.
+
+Added child objects still require explicit preparation. Use [`PrepareChildAsync`](#configuration) for a single child or the existing collection/map helpers in your `PrepareAsync` override; do not assume that properties are traversed automatically.
+
+### Untyped and runtime personalization
+
+`ConfigBase.ExtraProperties` captures unknown JSON/YAML input on each configuration object as `JsonElement` values. Use `GetExtraProperty<T>` or `TryGetExtraProperty<T>` from C# when typed deserialization is useful. These additions do not become declared typed properties or automatically appear in generated schema and documentation; `RejectUnknownProperties` explicitly rejects them.
+
+`ConfigBase.CustomProperties` is a runtime dictionary for values supplied by code, including editors, and can be accessed by templates. An [`IConfigEditor`](./src/OnRamp/Config/IConfigEditor.cs) can modify the root or its children before or after preparation; specify its assembly-qualified type as `editorType` in a script. Editors need a public parameterless constructor. `BeforePrepareAsync` runs before defaults and validation, while `AfterPrepareAsync` runs after preparation and does not automatically revalidate changes.
+
+For example, an editor can turn an untyped input into a runtime template value:
+
+```csharp
+public class EntityEditor : IConfigEditor
+{
+    public Task BeforePrepareAsync(IRootConfig config)
+    {
+        var entity = (EntityConfig)config;
+        entity.CustomProperties["schema"] = entity.GetExtraProperty("schema", "dbo") ?? "dbo";
+        return Task.CompletedTask;
+    }
+}
+```
+
+Register it with `editorType: Example.Extensions.EntityEditor, Example.Extensions`. A template whose context is the entity can read the value using `{{lookup CustomProperties 'schema'}}`.
+
+For earlier access to the parsed input, a derived `CodeGenerator` can override `OnConfigurationLoad` to validate or change the `JsonNode` before deserialization. Runtime and untyped changes do not alter the type-based reference generators.
 
 <br/>
 
@@ -502,9 +699,9 @@ Generation reads metadata only: it does not construct configuration objects, inv
 ## Other repos
 
 These other _Avanade_ repositories leverage _OnRamp_ to provide code-generation capabilities:
-- [DbEx](https://github.com/Avanade/DbEx) - Database and DBUP extensions.
+- [CoreEx](https://github.com/Avanade/CoreEx) - .NET framework for enterprise back-end services.
+- [DbEx](https://github.com/Avanade/DbEx) - Database and DbUp extensions.
 - [NTangle](https://github.com/Avanade/NTangle) - Change Data Capture (CDC) code generation tool and runtime.
-- [Beef](https://github.com/Avanade/Beef) - Business Entity Execution Framework to enable industralisation of API development.
 
 <br/>
 

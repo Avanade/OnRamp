@@ -4,7 +4,6 @@ using OnRamp.Config;
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -14,7 +13,7 @@ namespace OnRamp.Utility
     /// <summary>
     /// Represents a <c>JsonSchema</c> <see cref="Generate{T}(Stream, string?)">generator</see>.
     /// </summary>
-    /// <remarks>See <see href="https://json-schema.org/"/> and <see href="https://www.schemastore.org/json/"/>. Traverses configuration objects, collections and maps once per type, including cycles. Child references use draft-04-compatible <c>allOf</c> wrappers. Explicit scalar declarations and <see cref="System.ComponentModel.DefaultValueAttribute"/> affect references only; no configuration instances are constructed or prepared.</remarks>
+    /// <remarks>See <see href="https://json-schema.org/"/> and <see href="https://www.schemastore.org/json/"/>. Traverses configuration objects, collections and maps once per type, including cycles. Child references use draft-04-compatible <c>allOf</c> wrappers. Explicit scalar declarations, <see cref="System.ComponentModel.DefaultValueAttribute"/>, and <see cref="CodeGenOverridePropertyAttribute"/> affect generated references only; no configuration instances are constructed or prepared.</remarks>
     public static class JsonSchemaGenerator
     {
         /// <summary>
@@ -28,9 +27,10 @@ namespace OnRamp.Utility
             if (path == null)
                 throw new ArgumentNullException(nameof(path));
 
-            var types = ReferenceGeneration.FindTypes(typeof(T));
+            var typeMap = ConfigTypeMap.Create(typeof(T));
+            var types = ReferenceGeneration.FindTypes(typeof(T), typeMap);
             using var fs = File.Create(path);
-            Generate<T>(fs, title, types);
+            Generate<T>(fs, title, types, typeMap);
         }
 
         /// <summary>
@@ -41,13 +41,52 @@ namespace OnRamp.Utility
         /// <param name="title">The title override.</param>
         public static void Generate<T>(Stream stream, string? title = null) where T : ConfigBase, IRootConfig
         {
-            Generate<T>(stream, title, ReferenceGeneration.FindTypes(typeof(T)));
+            var typeMap = ConfigTypeMap.Create(typeof(T));
+            Generate<T>(stream, title, ReferenceGeneration.FindTypes(typeof(T), typeMap), typeMap);
         }
 
-        private static void Generate<T>(Stream stream, string? title, List<Type> types) where T : ConfigBase, IRootConfig
+        /// <summary>
+        /// Generates a JSON schema for the specified root configuration type and writes it to the stream.
+        /// </summary>
+        /// <remarks>The output uses UTF-8 encoding, LF line endings, and exactly one trailing
+        /// newline.</remarks>
+        private static void Generate<T>(Stream stream, string? title, List<Type> types, ConfigTypeMap typeMap) where T : ConfigBase, IRootConfig
+        {
+            if (stream == null)
+                throw new ArgumentNullException(nameof(stream));
+
+            using var ms = new MemoryStream();
+            using (var jtw = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = true }))
+                WriteSchema<T>(jtw, title, types, typeMap);
+
+            // Deterministic output: LF line endings and exactly one trailing newline. Utf8JsonWriter (System.Text.Json 8) indents using Environment.NewLine and
+            // always escapes control characters within strings, so any raw carriage return can only be a line ending and is safely removed.
+            var bytes = ms.ToArray();
+            var length = bytes.Length;
+            for (var i = 0; i < bytes.Length; i++)
+            {
+                if (bytes[i] == (byte)'\r')
+                    length--;
+            }
+
+            var output = new byte[length + 1];
+            var j = 0;
+            foreach (var b in bytes)
+            {
+                if (b != (byte)'\r')
+                    output[j++] = b;
+            }
+
+            output[j] = (byte)'\n';
+            stream.Write(output, 0, output.Length);
+        }
+
+        /// <summary>
+        /// Writes the schema content.
+        /// </summary>
+        private static void WriteSchema<T>(Utf8JsonWriter jtw, string? title, List<Type> types, ConfigTypeMap typeMap) where T : ConfigBase, IRootConfig
         {
             var type = typeof(T);
-            using var jtw = new Utf8JsonWriter(stream ?? throw new ArgumentNullException(nameof(stream)), new JsonWriterOptions { Indented = true });
 
             jtw.WriteStartObject();
             jtw.WritePropertyName("title");
@@ -57,7 +96,7 @@ namespace OnRamp.Utility
             jtw.WritePropertyName("definitions");
 
             jtw.WriteStartObject();
-            types.ForEach(t => WriteDefinition(t, jtw));
+            types.ForEach(t => WriteDefinition(t, jtw, typeMap));
             jtw.WriteEndObject();
 
             jtw.WritePropertyName("allOf");
@@ -74,7 +113,7 @@ namespace OnRamp.Utility
         /// <summary>
         /// Writes the object definition.
         /// </summary>
-        private static void WriteDefinition(Type type, Utf8JsonWriter jtw)
+        private static void WriteDefinition(Type type, Utf8JsonWriter jtw, ConfigTypeMap typeMap)
         {
             var csa = ReferenceGeneration.GetClass(type);
             jtw.WritePropertyName(csa.Name);
@@ -93,8 +132,9 @@ namespace OnRamp.Utility
             jtw.WriteStartObject();
 
             var rqd = new List<string>();
+            var propertyMetadata = ConfigPropertyMetadata.Resolve(type);
 
-            foreach (var pi in type.GetProperties())
+            foreach (var pi in ReferenceGeneration.GetProperties(type))
             {
                 var jpa = pi.GetCustomAttribute<JsonPropertyNameAttribute>();
                 if (jpa == null)
@@ -107,7 +147,8 @@ namespace OnRamp.Utility
                 var psa = pi.GetCustomAttribute<CodeGenPropertyAttribute>();
                 var pcsa = pi.GetCustomAttribute<CodeGenPropertyCollectionAttribute>();
                 var pmsa = pi.GetCustomAttribute<CodeGenPropertyMapAttribute>();
-                var property = ReferenceGeneration.GetProperty(pi, psa, pcsa, pmsa);
+                (psa, pcsa, pmsa) = propertyMetadata.Apply(pi, psa, pcsa, pmsa);
+                var property = ReferenceGeneration.GetProperty(type, pi, psa, pcsa, pmsa, typeMap, propertyMetadata.GetDefaultValue(pi));
                 if (psa?.IsMandatory == true || pcsa?.IsMandatory == true || pmsa?.IsMandatory == true)
                     rqd.Add(name);
 
@@ -131,12 +172,13 @@ namespace OnRamp.Utility
                         jtw.WriteEndArray();
                     }
 
-                    if (psa.Options != null)
+                    var options = psa.Options;
+                    if (options != null)
                     {
                         jtw.WritePropertyName("enum");
                         jtw.WriteStartArray();
 
-                        foreach (var opt in psa.Options)
+                        foreach (var opt in options)
                             jtw.WriteStringValue(opt);
 
                         jtw.WriteEndArray();
@@ -243,24 +285,6 @@ namespace OnRamp.Utility
             jtw.WriteStartObject();
             jtw.WriteString("$ref", ReferenceGeneration.GetReference(type));
             jtw.WriteEndObject();
-        }
-
-        /// <summary>
-        /// Gets the item type from an Array or ICollection{T}.
-        /// </summary>
-        internal static Type GetItemType(Type type)
-        {
-            if (type == typeof(string) || type.IsPrimitive || type.IsValueType)
-                throw new InvalidOperationException($"Type {type.Name} must be an Array or ICollection<T>.");
-
-            if (type.IsArray)
-                return type.GetElementType() ?? throw new InvalidOperationException($"Type {type.Name} is an Array but the Element Type is unable to be determined.");
-
-            var t = type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ICollection<>) ? type : type.GetInterfaces().FirstOrDefault(x => x.GetTypeInfo().IsGenericType && x.GetGenericTypeDefinition() == typeof(ICollection<>));
-            if (t != null)
-                return t.GetGenericArguments()[0];
-
-            throw new InvalidOperationException($"Type {type.Name} must be an Array or ICollection<T>.");
         }
 
         /// <summary>

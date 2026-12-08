@@ -1,4 +1,5 @@
 ﻿using OnRamp.Config;
+using System.ComponentModel;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 
@@ -17,6 +18,7 @@ namespace OnRamp.Test.Config
         public string? Name { get; set; }
 
         [JsonPropertyName("type")]
+        [DefaultValue("string")]
         [CodeGenProperty("Key", Title = "The property type.", Description = "This is a more detailed description for the property type.", IsImportant = true, Options = new string[] { "string", "int", "decimal" })]
         public string? Type { get; set; }
 
@@ -32,11 +34,7 @@ namespace OnRamp.Test.Config
         [CodeGenProperty("Key", Title = "Test out a decimal.")]
         public decimal? Amount { get; set; }
 
-        protected override Task PrepareAsync()
-        {
-            Type = DefaultWhereNull(Type, () => "string");
-            return Task.CompletedTask;
-        }
+        protected override Task PrepareAsync() => Task.CompletedTask;
     }
 }
 

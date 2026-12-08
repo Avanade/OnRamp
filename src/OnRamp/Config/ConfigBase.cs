@@ -138,6 +138,21 @@ namespace OnRamp.Config
         internal abstract Type RootType { get; }
 
         /// <summary>
+        /// Gets the parent <see cref="Type"/>.
+        /// </summary>
+        internal abstract Type ParentType { get; }
+
+        /// <summary>
+        /// Gets or sets the active preparation pass for this configuration.
+        /// </summary>
+        internal object? ActivePreparationScope { get; set; }
+
+        /// <summary>
+        /// Gets or sets the preparation pass in which this configuration was last successfully prepared.
+        /// </summary>
+        internal object? CompletedPreparationScope { get; set; }
+
+        /// <summary>
         /// Gets the qualified key name for the configuration.
         /// </summary>
         /// <remarks>Used in error messages to assist navigation within configuration.</remarks>

@@ -18,6 +18,33 @@ namespace OnRamp.Test
     [TestFixture]
     public class TypedMapTest
     {
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task UniquenessOverridesAreOrderIndependent(bool nonUniqueFirst)
+        {
+            var first = new UniqueMapValue { Name = "Same" };
+            var second = new NonUniqueMapValue { Name = "Same" };
+            var values = nonUniqueFirst ? new[] { second, first } : new[] { first, second };
+            var mapValues = nonUniqueFirst
+                ? new Dictionary<string, UniqueMapValue> { ["first"] = second, ["second"] = first }
+                : new Dictionary<string, UniqueMapValue> { ["first"] = first, ["second"] = second };
+            var root = new UniqueMapRoot { Items = values.ToList(), Values = mapValues };
+
+            await root.PrepareAsync(root, root);
+        }
+
+        [Test]
+        public void UniquenessStillRejectsDuplicateUniqueValues()
+        {
+            var root = new UniqueMapRoot
+            {
+                Items = new List<UniqueMapValue> { new() { Name = "Same" }, new() { Name = "Same" } }
+            };
+
+            var error = Assert.ThrowsAsync<CodeGenException>((Func<Task>)(() => root.PrepareAsync(root, root)));
+            Assert.That(error!.Message, Does.Contain("Value 'Same' is not unique."));
+        }
+
         [Test]
         public void GenerateSchemaForRecursiveTypedMap()
         {
@@ -239,6 +266,39 @@ namespace OnRamp.Test
                 return Task.CompletedTask;
             }
         }
+
+        [CodeGenClass("UniqueMapRoot", Title = "Unique map root.")]
+        [CodeGenCategory("Primary")]
+        private sealed class UniqueMapRoot : ConfigRootBase<UniqueMapRoot>
+        {
+            [JsonPropertyName("items")]
+            [CodeGenPropertyCollection("Primary")]
+            public List<UniqueMapValue>? Items { get; set; }
+
+            [JsonPropertyName("values")]
+            [CodeGenPropertyMap("Primary")]
+            public Dictionary<string, UniqueMapValue>? Values { get; set; }
+
+            protected override async Task PrepareAsync()
+            {
+                Items = await PrepareCollectionAsync(Items).ConfigureAwait(false);
+                Values = await PrepareMapAsync(Values, nameof(Values)).ConfigureAwait(false);
+            }
+        }
+
+        [CodeGenClass("UniqueMapValue", Title = "Unique map value.")]
+        [CodeGenCategory("Primary")]
+        private class UniqueMapValue : ConfigBase<UniqueMapRoot, UniqueMapRoot>
+        {
+            [JsonPropertyName("name")]
+            [CodeGenProperty("Primary", IsUnique = true)]
+            public string? Name { get; set; }
+
+            protected override Task PrepareAsync() => Task.CompletedTask;
+        }
+
+        [CodeGenOverrideProperty(nameof(UniqueMapValue.Name), IsUnique = CodeGenBooleanOverride.Disabled)]
+        private sealed class NonUniqueMapValue : UniqueMapValue { }
 
         [CodeGenClass("InvalidMapKeyRoot")]
         [CodeGenCategory("Primary")]

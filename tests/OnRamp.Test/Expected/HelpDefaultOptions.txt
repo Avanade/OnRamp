@@ -19,4 +19,7 @@ Options:
   -sim|--simulation         Indicates whether the code-generation is a
                             simulation (i.e. does not create/update any
                             artefacts).
+  -v|--verbose              Indicates verbose logging; lists all
+                            templates/artefacts, including those unchanged or
+                            skipped.
 

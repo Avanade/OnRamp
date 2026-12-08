@@ -1,0 +1,6 @@
+{
+  "configType": "OnRamp.Test.Config.EntityConfig, OnRamp.Test",
+  "generators": [
+    { "type": "OnRamp.Test.Generators.EntityGenerator, OnRamp.Test", "template": "EntityExample.hbs", "file": "base-json.txt" }
+  ]
+}

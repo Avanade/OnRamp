@@ -60,57 +60,140 @@ namespace OnRamp.Utility
         /// <returns>The resource <see cref="StreamReader"/> where found and file name; otherwise, <c>null</c>.</returns>
         public static (StreamReader? StreamReader, string FileName) GetStreamReader(string fileName, string? contentType = null, Assembly[]? assemblies = null, string[]? extensions = null)
         {
-            var sr = GetStreamReaderInternal(fileName, contentType, assemblies);
-            if (sr != null || extensions == null)
-                return (sr, fileName);
+            var result = GetStreamReaderWithSource(fileName, contentType, assemblies, extensions, null);
+            return (result.StreamReader, result.FileName);
+        }
+
+        /// <summary>
+        /// Gets a script and its resolved source, optionally continuing after a previous source.
+        /// </summary>
+        internal static (StreamReader? StreamReader, string FileName, StreamSource? Source) GetScriptStreamReaderWithSource(string fileName, Assembly[] assemblies, StreamSource? afterSource = null, string? fileSystemBaseDirectory = null) =>
+            GetStreamReaderWithSource(fileName, "Scripts", assemblies, YamlJsonExtensions, afterSource, fileSystemBaseDirectory);
+
+        /// <summary>
+        /// Identifies a file or embedded resource and its position in the probe order.
+        /// </summary>
+        internal sealed class StreamSource
+        {
+            private readonly string? _filePath;
+            private readonly Assembly? _assembly;
+            private readonly string? _resourceName;
+
+            /// <summary>
+            /// Initializes a file source using its full path.
+            /// </summary>
+            internal StreamSource(int probeIndex, string filePath)
+            {
+                ProbeIndex = probeIndex;
+                _filePath = filePath;
+            }
+
+            /// <summary>
+            /// Initializes an embedded resource source.
+            /// </summary>
+            internal StreamSource(int probeIndex, Assembly assembly, string resourceName)
+            {
+                ProbeIndex = probeIndex;
+                _assembly = assembly;
+                _resourceName = resourceName;
+            }
+
+            /// <summary>
+            /// Gets the source's position in the probe order.
+            /// </summary>
+            internal int ProbeIndex { get; }
+
+            /// <summary>
+            /// Gets the file path for a filesystem source; otherwise, <see langword="null"/>.
+            /// </summary>
+            internal string? FilePath => _filePath;
+
+            /// <summary>
+            /// Determines whether two sources identify the same file or assembly resource.
+            /// </summary>
+            internal bool HasSameIdentity(StreamSource other)
+            {
+                if (_filePath != null)
+                    return other._filePath != null && string.Equals(_filePath, other._filePath,
+                        Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
+                return ReferenceEquals(_assembly, other._assembly) && string.Equals(_resourceName, other._resourceName, StringComparison.Ordinal);
+            }
+        }
+
+        /// <summary>
+        /// Gets content and its source while retaining the existing extension probe order.
+        /// </summary>
+        private static (StreamReader? StreamReader, string FileName, StreamSource? Source) GetStreamReaderWithSource(string fileName, string? contentType, Assembly[]? assemblies, string[]? extensions, StreamSource? afterSource, string? fileSystemBaseDirectory = null)
+        {
+            var result = GetStreamReaderInternal(fileName, contentType, assemblies, afterSource, fileSystemBaseDirectory);
+            if (result.StreamReader != null || extensions == null)
+                return (result.StreamReader, fileName, result.Source);
 
             foreach (var ext in extensions)
             {
                 var fn = $"{fileName}.{ext}";
-                sr = GetStreamReaderInternal(fn, contentType, assemblies);
-                if (sr != null)
-                    return (sr, fn);
+                result = GetStreamReaderInternal(fn, contentType, assemblies, afterSource, fileSystemBaseDirectory);
+                if (result.StreamReader != null)
+                    return (result.StreamReader, fn, result.Source);
             }
 
-            return (null, fileName);
+            return (null, fileName, null);
         }
 
         /// <summary>
         /// Gets the specified content from the file system and then <paramref name="contentType"/> folder within the <paramref name="assemblies"/> until found.
         /// </summary>
-        private static StreamReader? GetStreamReaderInternal(string fileName, string? contentType = null, Assembly[]? assemblies = null)
+        private static (StreamReader? StreamReader, StreamSource? Source) GetStreamReaderInternal(string fileName, string? contentType, Assembly[]? assemblies, StreamSource? afterSource, string? fileSystemBaseDirectory = null)
         {
             if (string.IsNullOrEmpty(fileName))
                 throw new ArgumentNullException(nameof(fileName));
 
             var fi = new FileInfo(fileName);
-            if (fi.Exists)
-                return new StreamReader(fi.FullName);
+            if (afterSource == null && fi.Exists)
+                return (new StreamReader(fi.FullName), new StreamSource(0, fi.FullName));
 
             if (!string.IsNullOrEmpty(contentType))
             {
-                fi = new FileInfo(Path.Combine(fi.DirectoryName, contentType, fi.Name));
-                if (fi.Exists)
-                    return new StreamReader(fi.FullName);
+                fi = new FileInfo(Path.Combine(fileSystemBaseDirectory ?? fi.DirectoryName!, contentType, fi.Name));
+                if ((afterSource == null || afterSource.ProbeIndex < 1) && fi.Exists)
+                {
+                    var source = new StreamSource(1, fi.FullName);
+                    if (afterSource == null || !source.HasSameIdentity(afterSource))
+                        return (new StreamReader(fi.FullName), source);
+                }
 
                 if (assemblies != null)
                 {
                     var frn = ConvertFileNameToResourceName(fileName);
                     var ew = string.IsNullOrEmpty(contentType) ? ".{frn}" : $".{contentType}.{frn}";
-                    foreach (var ass in new List<Assembly>(assemblies) { typeof(StreamLocator).Assembly })
+                    var probeIndex = 2;
+                    var probeAssemblies = assemblies.Distinct().ToList();
+                    if (!probeAssemblies.Contains(typeof(StreamLocator).Assembly))
+                        probeAssemblies.Add(typeof(StreamLocator).Assembly);
+
+                    foreach (var ass in probeAssemblies)
                     {
+                        var currentIndex = probeIndex++;
+                        if (afterSource != null && currentIndex <= afterSource.ProbeIndex)
+                            continue;
+
                         var rn = ass.GetManifestResourceNames().Where(x => x.EndsWith(ew, StringComparison.InvariantCultureIgnoreCase)).FirstOrDefault();
                         if (rn != null)
                         {
                             var ri = ass.GetManifestResourceInfo(rn);
                             if (ri != null)
-                                return new StreamReader(ass.GetManifestResourceStream(rn)!);
+                            {
+                                var source = new StreamSource(currentIndex, ass, rn);
+                                if (afterSource == null || !source.HasSameIdentity(afterSource))
+                                    return (new StreamReader(ass.GetManifestResourceStream(rn)!), source);
+                            }
                         }
                     }
                 }
             }
 
-            return null!;
+            return (null, null);
         }
 
         /// <summary>

@@ -31,6 +31,11 @@ namespace OnRamp.Config
         internal override Type RootType => typeof(TRoot);
 
         /// <summary>
+        /// Gets the <see cref="Parent"/> <see cref="Type"/>.
+        /// </summary>
+        internal override Type ParentType => typeof(TParent);
+
+        /// <summary>
         /// Overrides the <see cref="Root"/> and <see cref="Parent"/> values.
         /// </summary>
         /// <param name="root">The <see cref="Root"/>.</param>
@@ -54,43 +59,111 @@ namespace OnRamp.Config
         /// </summary>
         /// <param name="root">The root <see cref="ConfigBase"/>.</param>
         /// <param name="parent">The parent <see cref="ConfigBase"/>.</param>
-        /// <remarks>Prior to <see cref="PrepareAsync(TRoot, TParent)"/> invocation all properties marked up with <see cref="CodeGenPropertyAttribute.IsMandatory"/> and/or <see cref="CodeGenPropertyAttribute.Options"/> will be validated as such.</remarks>
+        /// <remarks>Declared defaults are applied to unset writable properties before validation. Prior to the protected <see cref="PrepareAsync()"/> invocation, all properties marked up with <see cref="CodeGenPropertyAttribute.IsMandatory"/> and/or <see cref="CodeGenPropertyAttribute.Options"/> are validated. Metadata overrides declared with <see cref="CodeGenOverridePropertyAttribute"/> apply to defaults and validation.</remarks>
         public async Task PrepareAsync(TRoot root, TParent parent)
         {
-            Root = root;
-            Parent = parent;
-            CheckConfiguration();
-            await PrepareAsync().ConfigureAwait(false);
+            // Share the active parent's pass so helpers can recognize children prepared by base implementations.
+            var scope = (ReferenceEquals(parent, this) ? null : parent?.ActivePreparationScope) ?? new object();
+            var previousScope = ActivePreparationScope;
+            ActivePreparationScope = scope;
+            CompletedPreparationScope = null;
+
+            try
+            {
+                Root = root;
+                Parent = parent;
+                var propertyMetadata = ConfigPropertyMetadata.Resolve(GetType());
+                ConfigCategories.Resolve(GetType());
+                ApplyDefaultValues(this, propertyMetadata);
+                CheckConfiguration(propertyMetadata);
+                await PrepareAsync().ConfigureAwait(false);
+                CompletedPreparationScope = scope;
+            }
+            finally
+            {
+                ActivePreparationScope = previousScope;
+            }
+        }
+
+        /// <summary>
+        /// Applieds the default value.
+        /// </summary>
+        private static void ApplyDefaultValues(ConfigBase config, ConfigPropertyMetadata propertyMetadata)
+        {
+            foreach (var pi in config.GetType().GetProperties())
+            {
+                if (pi.GetIndexParameters().Length != 0 || pi.SetMethod == null)
+                    continue;
+
+                var defaultValue = propertyMetadata.GetDefaultValue(pi);
+                if (!defaultValue.IsSpecified || defaultValue.Value == null || pi.GetValue(config) != null)
+                    continue;
+
+                var propertyType = Nullable.GetUnderlyingType(pi.PropertyType) ?? pi.PropertyType;
+                if (!propertyType.IsInstanceOfType(defaultValue.Value))
+                    throw new InvalidOperationException($"Type '{config.GetType().FullName}' Property '{pi.Name}' has a default value of type '{defaultValue.Value.GetType().FullName}' that is not assignable to '{pi.PropertyType.FullName}'.");
+
+                pi.SetValue(config, defaultValue.Value);
+            }
         }
 
         /// <summary>
         /// Check the configuration options.
         /// </summary>
-        private void CheckConfiguration()
+        private void CheckConfiguration(ConfigPropertyMetadata propertyMetadata)
         {
             foreach (var pi in GetType().GetProperties())
             {
-                foreach (var psa in pi.GetCustomAttributes(typeof(CodeGenPropertyAttribute), true).OfType<CodeGenPropertyAttribute>())
+                var scalar = pi.GetCustomAttribute<CodeGenPropertyAttribute>();
+                var collection = pi.GetCustomAttribute<CodeGenPropertyCollectionAttribute>();
+                var map = pi.GetCustomAttribute<CodeGenPropertyMapAttribute>();
+                (scalar, collection, map) = propertyMetadata.Apply(pi, scalar, collection, map);
+
+                if (scalar != null)
                 {
-                    if (psa.IsMandatory && pi.GetValue(this) == null)
+                    if (scalar.IsMandatory && pi.GetValue(this) == null)
                         throw new CodeGenException(this, pi.Name, "Value is mandatory.");
 
-                    if (psa.Options != null && psa.Options.Length > 0 && pi.GetValue(this) is string val && !psa.Options.Contains(val))
-                        throw new CodeGenException(this, pi.Name, $"Value '{val}' is invalid; valid values are: {string.Join(", ", psa.Options.Select(x => $"'{x}'"))}.");
+                    var options = scalar.Options;
+                    if (options != null && options.Length > 0 && pi.GetValue(this) is string val && !options.Contains(val))
+                        throw new CodeGenException(this, pi.Name, $"Value '{val}' is invalid; valid values are: {string.Join(", ", options.Select(x => $"'{x}'"))}.");
                 }
 
-                foreach (var pcsa in pi.GetCustomAttributes(typeof(CodeGenPropertyCollectionAttribute), true).OfType<CodeGenPropertyCollectionAttribute>())
-                {
-                    if (pcsa.IsMandatory && pi.GetValue(this) == null)
-                        throw new CodeGenException(this, pi.Name, "Collection is mandatory.");
-                }
+                if (collection?.IsMandatory == true && pi.GetValue(this) == null)
+                    throw new CodeGenException(this, pi.Name, "Collection is mandatory.");
 
-                foreach (var pmsa in pi.GetCustomAttributes(typeof(CodeGenPropertyMapAttribute), true).OfType<CodeGenPropertyMapAttribute>())
-                {
-                    if (pmsa.IsMandatory && pi.GetValue(this) == null)
-                        throw new CodeGenException(this, pi.Name, "Map is mandatory.");
-                }
+                if (map?.IsMandatory == true && pi.GetValue(this) == null)
+                    throw new CodeGenException(this, pi.Name, "Map is mandatory.");
             }
+        }
+
+        /// <summary>
+        /// Prepares an optional child configuration with the current root and owner.
+        /// </summary>
+        /// <typeparam name="T">The child configuration type.</typeparam>
+        /// <param name="child">The child to prepare, or null.</param>
+        /// <returns>The same child, or null.</returns>
+        /// <remarks>A child already successfully prepared with the same root and parent in the current preparation pass is not prepared again. Direct calls to <see cref="PrepareAsync(TRoot, TParent)"/> still prepare the child, and a later preparation pass prepares it again. A child already being prepared cannot be prepared recursively or concurrently through this helper.</remarks>
+        protected async Task<T?> PrepareChildAsync<T>(T? child) where T : ConfigBase
+        {
+            if (child == null)
+                return null;
+
+            var root = Root ?? throw new InvalidOperationException($"Type '{GetType().FullName}' must have a root before preparing a child configuration.");
+            if (!child.RootType.IsInstanceOfType(root))
+                throw new InvalidOperationException($"Child type '{child.GetType().FullName}' requires root type '{child.RootType.FullName}', not '{root.GetType().FullName}'.");
+
+            if (!child.ParentType.IsInstanceOfType(this))
+                throw new InvalidOperationException($"Child type '{child.GetType().FullName}' requires parent type '{child.ParentType.FullName}', not '{GetType().FullName}'.");
+
+            if (child.ActivePreparationScope != null)
+                throw new InvalidOperationException($"Child type '{child.GetType().FullName}' is already being prepared.");
+
+            if (ActivePreparationScope != null && ReferenceEquals(child.CompletedPreparationScope, ActivePreparationScope) && ReferenceEquals(child.RootConfig, root) && ReferenceEquals(child.ParentConfig, this))
+                return child;
+
+            await child.PrepareAsync(root, this).ConfigureAwait(false);
+            return child;
         }
 
         /// <summary>
@@ -106,19 +179,31 @@ namespace OnRamp.Config
                 return [];
 
             var dict = new Dictionary<PropertyInfo, HashSet<object?>>();
-            foreach (var pi in typeof(T).GetProperties())
-            {
-                foreach (var psa in pi.GetCustomAttributes(typeof(CodeGenPropertyAttribute), true).OfType<CodeGenPropertyAttribute>())
-                {
-                    if (psa.IsUnique)
-                        dict.Add(pi, []);
-                }
-            }
 
             foreach (var entity in coll)
             {
+                var propertyMetadata = ConfigPropertyMetadata.Resolve(entity.GetType());
+                ApplyDefaultValues(entity, propertyMetadata);
+                var uniqueProperties = new HashSet<PropertyInfo>();
+                foreach (var pi in entity.GetType().GetProperties())
+                {
+                    var scalar = pi.GetCustomAttribute<CodeGenPropertyAttribute>();
+                    var collection = pi.GetCustomAttribute<CodeGenPropertyCollectionAttribute>();
+                    var map = pi.GetCustomAttribute<CodeGenPropertyMapAttribute>();
+                    (scalar, collection, map) = propertyMetadata.Apply(pi, scalar, collection, map);
+                    if (scalar?.IsUnique == true)
+                    {
+                        uniqueProperties.Add(pi);
+                        if (!dict.ContainsKey(pi))
+                            dict.Add(pi, []);
+                    }
+                }
+
                 foreach (var kvp in dict)
                 {
+                    if (!uniqueProperties.Contains(kvp.Key))
+                        continue;
+
                     var val = kvp.Key.GetValue(entity);
                     if (kvp.Value.TryGetValue(val, out _))
                         throw new CodeGenException(entity, kvp.Key.Name, $"Value '{val}' is not unique.");
@@ -149,14 +234,6 @@ namespace OnRamp.Config
                 return [];
 
             var unique = new Dictionary<PropertyInfo, HashSet<object?>>();
-            foreach (var pi in typeof(T).GetProperties())
-            {
-                foreach (var psa in pi.GetCustomAttributes(typeof(CodeGenPropertyAttribute), true).OfType<CodeGenPropertyAttribute>())
-                {
-                    if (psa.IsUnique)
-                        unique.Add(pi, []);
-                }
-            }
 
             foreach (var (key, entity) in map)
             {
@@ -167,8 +244,28 @@ namespace OnRamp.Config
                 }
 
                 entity.SetMapEntry(propertyName, key);
+                var propertyMetadata = ConfigPropertyMetadata.Resolve(entity.GetType());
+                ApplyDefaultValues(entity, propertyMetadata);
+                var uniqueProperties = new HashSet<PropertyInfo>();
+                foreach (var pi in entity.GetType().GetProperties())
+                {
+                    var scalar = pi.GetCustomAttribute<CodeGenPropertyAttribute>();
+                    var collection = pi.GetCustomAttribute<CodeGenPropertyCollectionAttribute>();
+                    var mapMetadata = pi.GetCustomAttribute<CodeGenPropertyMapAttribute>();
+                    (scalar, collection, mapMetadata) = propertyMetadata.Apply(pi, scalar, collection, mapMetadata);
+                    if (scalar?.IsUnique == true)
+                    {
+                        uniqueProperties.Add(pi);
+                        if (!unique.ContainsKey(pi))
+                            unique.Add(pi, []);
+                    }
+                }
+
                 foreach (var kvp in unique)
                 {
+                    if (!uniqueProperties.Contains(kvp.Key))
+                        continue;
+
                     var value = kvp.Key.GetValue(entity);
                     if (kvp.Value.TryGetValue(value, out _))
                         throw new CodeGenException(entity, kvp.Key.Name, $"Value '{value}' is not unique.");

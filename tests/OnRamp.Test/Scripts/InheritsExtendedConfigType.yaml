@@ -1,0 +1,2 @@
+configType: OnRamp.Test.Config.FinalEntityConfig, OnRamp.Test
+inherits: [ ValidEntity.yaml ]

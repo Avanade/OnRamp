@@ -1,0 +1,5 @@
+configType: OnRamp.Test.Config.ExtendedEntityConfig, OnRamp.Test
+inherits: [ samenameinheritance ]
+editorType: OnRamp.Test.CodeGeneratorTest+MiddleInheritanceEditor, OnRamp.Test
+generators:
+- { type: 'OnRamp.Test.Generators.EntityGenerator, OnRamp.Test', template: EntityExample.hbs, file: assembly.txt, tags: [ extension ] }

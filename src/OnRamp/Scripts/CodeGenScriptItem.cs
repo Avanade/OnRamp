@@ -59,16 +59,23 @@ namespace OnRamp.Scripts
         /// Indicates whether the file is only generated once; i.e. only created where it does not already exist.
         /// </summary>
         [JsonPropertyName("genOnce")]
-        [CodeGenProperty("Key", Title = "Indicates whether the file is only generated once; i.e. only created where it does not already exist.")]
+        [CodeGenProperty("Key", Title = "Indicates whether the file is only generated once; i.e. only created where it does not already exist.", JsonTypes = new[] { CodeGenJsonType.Boolean })]
         public bool IsGenOnce { get; set; }
 
         /// <summary>
         /// Gets or sets the gen-once file name pattern to check (can include wildcard '<c>*</c>' characters).
         /// </summary>
-        /// <remarks>Supports <b>Handlebars</b> syntax.</remarks>
+        /// <remarks>Supports <b>Handlebars</b> syntax. Prefix with <c>**/</c> or <c>**\</c> for recursion, or specify a relative directory to search only that directory. Rooted paths and <c>..</c> traversal are rejected.</remarks>
         [JsonPropertyName("genOncePattern")]
-        [CodeGenProperty("Key", Title = "The gen-once file name pattern to check (can include wildcard `*` characters).", Description = "Supports _Handlebars_ syntax. Defaults to `File` where not specified.")]
+        [CodeGenProperty("Key", Title = "The gen-once file name pattern to check (can include wildcard `*` characters).", Description = "Supports _Handlebars_ syntax. Defaults to `File` where not specified. Searches the target directory only unless prefixed with `**/` (or `**\\`) for recursive searching. A relative directory such as `archive/*.sql` searches that directory non-recursively. Both path separators are supported; rooted paths and `..` traversal are not allowed.")]
         public string? GenOncePattern { get; set; }
+
+        /// <summary>
+        /// Gets or sets free-form, case-insensitive tags included in artefact outcomes.
+        /// </summary>
+        [JsonPropertyName("tags")]
+        [CodeGenPropertyCollection("Key", Title = "Free-form artefact tags.", Description = "Compared using ordinal case-insensitive comparison; tags belong to each generator item, including inherited items.")]
+        public List<string>? Tags { get; set; }
 
         /// <summary>
         /// Gets or sets the help text.
@@ -103,8 +110,8 @@ namespace OnRamp.Scripts
                     throw new CodeGenException(this, nameof(Type), $"Type '{Type}' does not implement CodeGeneratorBase and/or have a default parameterless constructor.");
 
                 _generator = (CodeGeneratorBase)(Activator.CreateInstance(type) ?? throw new CodeGenException(this, nameof(Type), $"Type '{Type}' was unable to be instantiated."));
-                if (_generator.RootType != Root!.GetConfigType())
-                    throw new CodeGenException(this, nameof(Type), $"Type '{Type}' RootType '{_generator.RootType.Name}' must be the same as the ConfigType '{Root!.GetConfigType().Name}'.");
+                if (!_generator.RootType.IsAssignableFrom(Root!.GetConfigType()))
+                    throw new CodeGenException(this, nameof(Type), $"Type '{Type}' RootType '{_generator.RootType.Name}' must be assignable from the ConfigType '{Root!.GetConfigType().Name}'.");
             }
             catch (CodeGenException) { throw; }
             catch (Exception ex) { throw new CodeGenException(this, nameof(Type), $"Type '{Type}' is invalid: {ex.Message}"); }

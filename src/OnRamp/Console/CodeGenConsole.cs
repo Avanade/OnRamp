@@ -130,6 +130,7 @@ namespace OnRamp.Console
             _options.Add(SupportedOptions.DatabaseConnectionStringEnvironmentVariableName, _supportedOptions.HasFlag(SupportedOptions.DatabaseConnectionStringEnvironmentVariableName) ? app.Option("-cv|--connection-varname", "Database connection string environment variable name.", CommandOptionType.SingleValue) : null);
             _options.Add(SupportedOptions.ExpectNoChanges, _supportedOptions.HasFlag(SupportedOptions.ExpectNoChanges) ? app.Option("-enc|--expect-no-changes", "Indicates to expect _no_ changes in the artefact output (e.g. error within build pipeline).", CommandOptionType.NoValue) : null);
             _options.Add(SupportedOptions.IsSimulation, _supportedOptions.HasFlag(SupportedOptions.IsSimulation) ? app.Option("-sim|--simulation", "Indicates whether the code-generation is a simulation (i.e. does not create/update any artefacts).", CommandOptionType.NoValue) : null);
+            _options.Add(SupportedOptions.Verbose, _supportedOptions.HasFlag(SupportedOptions.Verbose) ? app.Option("-v|--verbose", "Indicates verbose logging; lists all templates/artefacts, including those unchanged or skipped.", CommandOptionType.NoValue) : null);
 
             OnBeforeExecute(app);
 
@@ -141,6 +142,11 @@ namespace OnRamp.Console
                 UpdateStringOption(SupportedOptions.ConfigFileName, v => Args.ConfigFileName = v);
                 UpdateBooleanOption(SupportedOptions.ExpectNoChanges, () => Args.ExpectNoChanges = true);
                 UpdateBooleanOption(SupportedOptions.IsSimulation, () => Args.IsSimulation = true);
+                UpdateBooleanOption(SupportedOptions.Verbose, () =>
+                {
+                    if (Args is ICodeGeneratorRunOptions runOptions)
+                        runOptions.IsVerbose = true;
+                });
                 UpdateStringOption(SupportedOptions.OutputDirectory, v => Args.OutputDirectory = new DirectoryInfo(v));
 
                 var vr = ValidateMultipleValue(SupportedOptions.Assemblies, ctx, (ctx, co) => new AssemblyValidator(Args).GetValidationResult(co, ctx));
@@ -337,6 +343,7 @@ namespace OnRamp.Console
             args.Logger.LogInformation("{Content}", $"OutDir = {args.OutputDirectory?.FullName}");
             args.Logger.LogInformation("{Content}", $"ExpectNoChanges = {args.ExpectNoChanges}");
             args.Logger.LogInformation("{Content}", $"IsSimulation = {args.IsSimulation}");
+            args.Logger.LogInformation("{Content}", $"IsVerbose = {(args as ICodeGeneratorRunOptions)?.IsVerbose ?? false}");
 
             args.Logger.LogInformation("{Content}", $"Parameters{(args.Parameters.Count == 0 ? " = none" : ":")}");
             foreach (var p in args.Parameters)

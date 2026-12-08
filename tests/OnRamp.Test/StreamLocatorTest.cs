@@ -1,7 +1,9 @@
 using NUnit.Framework;
+using OnRamp.Test.InheritanceFixtures;
 using OnRamp.Utility;
 using System;
 using System.IO;
+using System.Reflection;
 
 namespace OnRamp.Test
 {
@@ -144,6 +146,56 @@ namespace OnRamp.Test
                 : StreamLocator.HasTemplateStream("EntityExample", assemblies, StreamLocator.HandlebarsExtensions);
             Assert.That(exists, Is.EqualTo((true, result.FileName)));
         }
+
+        /// <summary>
+        /// Verifies public script lookups still select the first matching assembly.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void EmbeddedScriptsUseAssemblyOrder(bool baseFirst)
+        {
+            var first = baseFirst ? typeof(ScriptFixtureMarker).Assembly : typeof(StreamLocatorTest).Assembly;
+            var second = baseFirst ? typeof(StreamLocatorTest).Assembly : typeof(ScriptFixtureMarker).Assembly;
+            var result = StreamLocator.GetScriptStreamReader("SameNameInheritance", new[] { first, second }, StreamLocator.YamlJsonExtensions);
+            using var reader = result.StreamReader;
+
+            Assert.That(result.FileName, Is.EqualTo("SameNameInheritance.yaml"));
+            Assert.That(reader.ReadToEnd(), Does.Contain(baseFirst ? "file: base.txt" : "file: assembly.txt"));
+        }
+
+        /// <summary>
+        /// Verifies same-name continuation skips duplicate assemblies rather than revisiting an earlier source.
+        /// </summary>
+#nullable enable
+        [Test]
+        public void SameNameContinuationSkipsDuplicateAssemblies()
+        {
+            var firstAssembly = typeof(StreamLocatorTest).Assembly;
+            var secondAssembly = typeof(ScriptFixtureMarker).Assembly;
+            var assemblies = new[] { firstAssembly, secondAssembly, firstAssembly };
+            var method = typeof(StreamLocator).GetMethod("GetScriptStreamReaderWithSource", BindingFlags.Static | BindingFlags.NonPublic)!;
+
+            object ReadResult(object? afterSource) => method.Invoke(null, new object?[] { "SameNameInheritance", assemblies, afterSource, null })!;
+            object? GetSource(object result) => result.GetType().GetField("Item3")!.GetValue(result);
+            StreamReader? GetStream(object result) => (StreamReader?)result.GetType().GetField("Item1")!.GetValue(result);
+
+            var first = ReadResult(null);
+            var firstSource = GetSource(first);
+            using var firstReader = GetStream(first);
+            Assert.That(firstReader, Is.Not.Null);
+            Assert.That(firstSource, Is.Not.Null);
+
+            var second = ReadResult(firstSource);
+            var secondSource = GetSource(second);
+            using var secondReader = GetStream(second);
+            Assert.That(secondReader, Is.Not.Null);
+            Assert.That(secondSource, Is.Not.Null);
+
+            var repeated = ReadResult(secondSource);
+            using var repeatedReader = GetStream(repeated);
+            Assert.That(repeatedReader, Is.Null);
+        }
+#nullable restore
 
         /// <summary>
         /// Verifies missing lookups preserve the requested name and return absence without creating files.

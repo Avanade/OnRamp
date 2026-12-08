@@ -1,71 +1,75 @@
 <#
     .SYNOPSIS
-    Generates NuGet packages and publishes if server values are provided.
+    Builds NuGet packages and publishes them when server credentials are provided.
 
     .DESCRIPTION
-    Builds before packing, overriding GeneratePackageOnBuild so existing binaries are not reused without a build.
-    Uses Release by default; the Visual Studio configuration does not affect this script.
+    Builds and packs all supported target frameworks using Release by default.
+    Overrides GeneratePackageOnBuild so packing builds rather than reusing existing binaries.
     Preserves existing packages except when replacing the same package filename.
     Remote publishing uploads only packages produced by this invocation.
 
     .PARAMETER PublishFolder
     Local folder to publish the built NuGet packages to.
 
-    .PARAMETER configuration
-    Build configuration; defaults to Release.
+    .PARAMETER Configuration
+    Build configuration. Defaults to Release independently of the Visual Studio configuration.
 
     .PARAMETER IncludeSymbols
-    Create nuget symbols package
+    Create a NuGet symbols package.
 
     .PARAMETER IncludeSource
     Include source in NuGet package.
 
     .PARAMETER ApiKey
-    ApiKey for publishing to server
+    API key for publishing to the server.
     
     .PARAMETER NugetServer
-    Url to the nuget server
+    URL of the NuGet server.
 
     .PARAMETER ProjectsToPublish
-    List of projects to Build and publish.
+    List of projects to build and publish.
 
     .PARAMETER DeleteFromlocalCache
-    Removes matching newly packed package versions from the local NuGet cache by default.
+    Remove matching newly packed package versions from the local NuGet cache by default.
     Pass -DeleteFromlocalCache:$false to preserve cached copies.
 
     .PARAMETER NugetCacheFolder
-    Path to Nuget Cache folder.
+    Path to the NuGet cache folder.
 
     .INPUTS
     None.
 
-    .Example
-    C:\PS> .\nuget-publish.ps1 -configuration 'Debug' -IncludeSymbols -IncludeSource
-    Build all and publish locally for testing changes.
+    .EXAMPLE
+    C:\PS> .\nuget-publish.ps1 -Configuration Debug -IncludeSymbols -IncludeSource
+    Build all packages in Debug and publish locally.
 
-    .Example
+    .EXAMPLE
     C:\PS> .\nuget-publish.ps1 -NugetServer 'https://api.nuget.org/v3/index.json' -ApiKey 'key' -IncludeSymbols -IncludeSource -ProjectsToPublish @('src\OnRamp')
-    Build selected packages and push to remote server.
+    Build selected packages and push to the remote server.
 #>
 param(
     [string]$PublishFolder = "$($env:USERPROFILE)\nuget-publish",
-    [string]$configuration = 'Release',
+    [string]$Configuration = 'Release',
     [switch]$IncludeSymbols,
     [switch]$IncludeSource,
     [string]$NugetServer,
     [string]$ApiKey,
     [switch]$DeleteFromlocalCache = $true,
     [string]$NugetCacheFolder = "$($env:USERPROFILE)\.nuget\packages",
-    [String[]]$ProjectsToPublish = @(
+    [string[]]$ProjectsToPublish = @(
         "src\OnRamp")
-    )
+)
 
-$ShouldPublishRemote = (![string]::IsNullOrEmpty($apiKey) -and ![string]::IsNullOrEmpty($NugetServer))
+$hasApiKey = ![string]::IsNullOrWhiteSpace($ApiKey)
+$hasNugetServer = ![string]::IsNullOrWhiteSpace($NugetServer)
+if ($hasApiKey -ne $hasNugetServer) {
+    throw 'ApiKey and NugetServer must both be provided for remote publishing.'
+}
+$ShouldPublishRemote = $hasApiKey -and $hasNugetServer
 
-# Create the shared local feed without deleting existing packages.
-if (!(Test-Path -Path $publishFolder)) {
+if (!(Test-Path -LiteralPath $PublishFolder)) {
     Write-Host "Publish folder doesn't exist - creating folder." -ForegroundColor Yellow
-    New-Item -ItemType directory -Path $publishFolder -ErrorAction Stop | Out-Null
+    New-Item -ItemType Directory -Path $PublishFolder -ErrorAction Stop | Out-Null
 }
 
 $stagingFolder = Join-Path ([IO.Path]::GetTempPath()) ("OnRamp-nuget-publish-" + [guid]::NewGuid().ToString('N'))
@@ -73,46 +77,45 @@ New-Item -ItemType Directory -Path $stagingFolder -ErrorAction Stop | Out-Null
 $packageDetailsRegexp = [regex] '^(?<name>.+?)\.(?<version>\d+\.\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$'
 
 try {
-    foreach ($project in $projectsToPublish) {
-        $packArguments = @('pack', $project, '-o', $stagingFolder, '-c', $configuration, '-p:GeneratePackageOnBuild=false', '--force')
+    foreach ($project in $ProjectsToPublish) {
+        $projectPath = if ([IO.Path]::IsPathRooted($project)) { $project } else { Join-Path $PSScriptRoot $project }
+        $packArguments = @('pack', $projectPath, '-o', $stagingFolder, '-c', $Configuration, '-p:GeneratePackageOnBuild=false', '--force')
         if ($IncludeSource) { $packArguments += '--include-source' }
         if ($IncludeSymbols) { $packArguments += '--include-symbols' }
 
-        Write-Host "`r`nPacking $project ($configuration)." -ForegroundColor Yellow
+        Write-Host "`r`nPacking $project ($Configuration, all target frameworks)." -ForegroundColor Yellow
         & dotnet @packArguments
         if ($LASTEXITCODE -ne 0) { throw "Failed to pack $project (exit $LASTEXITCODE)." }
     }
 
-    $packages = @(Get-ChildItem -LiteralPath $stagingFolder -File |
+    $packages = @(Get-ChildItem -LiteralPath $stagingFolder -File -ErrorAction Stop |
         Where-Object { $_.Extension -in '.nupkg', '.snupkg' })
     if ($packages.Count -eq 0) { throw 'Packing produced no NuGet packages.' }
 
     foreach ($package in $packages) {
-        Copy-Item -LiteralPath $package.FullName -Destination $publishFolder -Force -ErrorAction Stop
+        Copy-Item -LiteralPath $package.FullName -Destination $PublishFolder -Force -ErrorAction Stop
 
         if ($DeleteFromlocalCache -and $package.Extension -eq '.nupkg') {
-            $packageName = [System.IO.Path]::GetFileNameWithoutExtension($package.Name)
-            $packageDetails = $packageDetailsRegexp.Matches($packageName)
-            if($packageDetails.Success)
-            {
-                $packageCachePath = [IO.Path]::Combine($NugetCacheFolder, $packageDetails[0].Groups['name'].value, $packageDetails[0].Groups['version'].value)
-                if((Test-Path $packageCachePath) `
-                    -and $packageCachePath -ne $nugetCacheFolder `
-                    -and ![string]::IsNullOrWhiteSpace($packageDetails[0].Groups['name'].value) `
-                    -and ![string]::IsNullOrWhiteSpace($packageDetails[0].Groups['version'].value))
-                {
-                    write-host "Deleting local cache for package`r`n`t$packageCachePath"
-                    Remove-Item -LiteralPath $packageCachePath -Recurse -ErrorAction Stop
-                }
-                else
-                {
-                    write-host "Local cache for package does not exist`r`n`t$packageCachePath"
-                }
+            $packageName = [IO.Path]::GetFileNameWithoutExtension($package.Name)
+            $packageDetails = $packageDetailsRegexp.Match($packageName)
+            if (!$packageDetails.Success -or $packageDetails.Groups['name'].Value -in '.', '..') {
+                throw "Cannot determine cache identity for $($package.Name)."
+            }
+
+            $packageCachePath = [IO.Path]::Combine($NugetCacheFolder,
+                $packageDetails.Groups['name'].Value.ToLowerInvariant(),
+                $packageDetails.Groups['version'].Value.ToLowerInvariant())
+            if (Test-Path -LiteralPath $packageCachePath) {
+                Write-Host "Deleting local cache for package`r`n`t$packageCachePath"
+                Remove-Item -LiteralPath $packageCachePath -Recurse -ErrorAction Stop
+            }
+            else {
+                Write-Host "Local cache for package does not exist`r`n`t$packageCachePath"
             }
         }
     }
 
-    # Push only this run's packages; dotnet also pushes matching symbol packages.
+    # dotnet also pushes matching symbol packages.
     if ($ShouldPublishRemote) {
         foreach ($package in $packages | Where-Object { $_.Extension -eq '.nupkg' }) {
             Write-Host "`r`nPublishing $($package.Name) to $NugetServer." -ForegroundColor Yellow
