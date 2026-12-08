@@ -77,6 +77,22 @@ namespace OnRamp.Test
         }
 
         /// <summary>
+        /// Verifies output uses LF line endings and exactly one trailing newline regardless of OS, without a byte order mark.
+        /// </summary>
+        [Test]
+        public void GenerateDeterministicLineEndings()
+        {
+            using var directory = new TestDirectory();
+            MarkdownDocumentationGenerator.Generate<CategoryAnchorConfig>(directory: directory.DirectoryPath, addBreaksBetweenSections: true);
+            var bytes = File.ReadAllBytes(Path.Combine(directory.DirectoryPath, "Anchors.md"));
+            var markdown = System.Text.Encoding.UTF8.GetString(bytes);
+
+            Assert.That(bytes[0], Is.Not.EqualTo(0xEF));
+            Assert.That(markdown, Does.Not.Contain("\r"));
+            Assert.That(markdown, Does.EndWith("\n").And.Not.EndWith("\n\n"));
+        }
+
+        /// <summary>
         /// Verifies generated script documentation describes tags and gen-once search scope.
         /// </summary>
         [Test]

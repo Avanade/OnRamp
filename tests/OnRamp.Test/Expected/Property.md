@@ -14,4 +14,3 @@ Property | Description
 `isNullable` | Indicates whether the property is nullable.
 `count` | Test out an integer.
 `amount` | Test out a decimal.
-

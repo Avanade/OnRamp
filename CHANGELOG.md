@@ -16,6 +16,7 @@ Represents the **NuGet** versions.
 - *Fixed:* Script inheritance cycles and same-name inheritance without a later source now produce clear errors instead of unbounded recursion.
 - *Enhancement:* Added the opt-in `PrepareChildAsync` helper for added child configurations, including root/parent context and protection against duplicate helper preparation in the same pass.
 - *Fixed:* Markdown property-category links now use GitHub-compatible lowercase heading slugs, including multi-word and punctuated categories, without changing heading text.
+- *Fixed:* Markdown documentation and JSON schema generation now emit LF line endings and a single trailing newline regardless of OS. Regenerate committed docs/schemas once after upgrading; the change is whitespace-only.
 
 ## v2.4.0
 - *Enhancement:* Added explicitly invoked `ConfigBase.RequireText` and `ConfigBase.RejectUnknownProperties` instance guards with qualified diagnostics. Existing mandatory, options, and extension-property behavior is unchanged.

@@ -61,3 +61,9 @@
 #*.PDF   diff=astextplain
 #*.rtf   diff=astextplain
 #*.RTF   diff=astextplain
+
+###############################################################################
+# Generated reference snapshots are compared byte-for-byte; always LF.
+###############################################################################
+tests/OnRamp.Test/Expected/*.md   text eol=lf
+tests/OnRamp.Test/Expected/*.json text eol=lf

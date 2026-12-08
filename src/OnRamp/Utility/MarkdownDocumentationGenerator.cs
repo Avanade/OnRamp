@@ -84,7 +84,8 @@ namespace OnRamp.Utility
             // Get file name and create.
             var fn = createFileName(type, csa) ?? throw new InvalidOperationException("The createFileName function must not return a null.");
             fileCreation?.Invoke(fn);
-            using var tw = File.CreateText(new FileInfo(Path.Combine(directory, fn)).FullName);
+            var path = new FileInfo(Path.Combine(directory, fn)).FullName;
+            using var tw = new StringWriter { NewLine = "\n" };
 
             // Get all the properties prior to write.
             var pdlist = new List<MarkdownDocumentationGeneratorPropertyData>();
@@ -252,7 +253,8 @@ namespace OnRamp.Utility
                 }
             }
 
-            tw.Close();
+            // Deterministic output: LF line endings and exactly one trailing newline, UTF-8 without BOM (as per File.CreateText).
+            File.WriteAllText(path, tw.ToString().TrimEnd('\n') + "\n", new UTF8Encoding(false));
 
             foreach (var p in pdlist)
             {

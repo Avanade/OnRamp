@@ -39,4 +39,3 @@ Provides related child (hierarchical) configuration.
 Property | Description
 -|-
 **`properties`** | The corresponding [`Property`](Property.md) collection.
-

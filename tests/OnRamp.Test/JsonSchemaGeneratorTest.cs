@@ -47,6 +47,25 @@ namespace OnRamp.Test
         }
 
         /// <summary>
+        /// Verifies output uses LF line endings and exactly one trailing newline regardless of OS, for both the file and stream overloads.
+        /// </summary>
+        [Test]
+        public void GenerateDeterministicLineEndings()
+        {
+            using var directory = new TestDirectory();
+            var fn = Path.Combine(directory.DirectoryPath, "schema.json");
+            JsonSchemaGenerator.Generate<EntityConfig>(fn);
+            var json = File.ReadAllText(fn);
+
+            Assert.That(json, Does.Not.Contain("\r"));
+            Assert.That(json, Does.EndWith("}\n").And.Not.EndWith("\n\n"));
+
+            using var ms = new MemoryStream();
+            JsonSchemaGenerator.Generate<EntityConfig>(ms);
+            Assert.That(System.Text.Encoding.UTF8.GetString(ms.ToArray()), Is.EqualTo(json));
+        }
+
+        /// <summary>
         /// Verifies nested and cyclic references, scalar unions, and typed defaults.
         /// </summary>
         [Test]

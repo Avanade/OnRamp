@@ -45,10 +45,48 @@ namespace OnRamp.Utility
             Generate<T>(stream, title, ReferenceGeneration.FindTypes(typeof(T), typeMap), typeMap);
         }
 
+        /// <summary>
+        /// Generates a JSON schema for the specified root configuration type and writes it to the stream.
+        /// </summary>
+        /// <remarks>The output uses UTF-8 encoding, LF line endings, and exactly one trailing
+        /// newline.</remarks>
         private static void Generate<T>(Stream stream, string? title, List<Type> types, ConfigTypeMap typeMap) where T : ConfigBase, IRootConfig
         {
+            if (stream == null)
+                throw new ArgumentNullException(nameof(stream));
+
+            using var ms = new MemoryStream();
+            using (var jtw = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = true }))
+                WriteSchema<T>(jtw, title, types, typeMap);
+
+            // Deterministic output: LF line endings and exactly one trailing newline. Utf8JsonWriter (System.Text.Json 8) indents using Environment.NewLine and
+            // always escapes control characters within strings, so any raw carriage return can only be a line ending and is safely removed.
+            var bytes = ms.ToArray();
+            var length = bytes.Length;
+            for (var i = 0; i < bytes.Length; i++)
+            {
+                if (bytes[i] == (byte)'\r')
+                    length--;
+            }
+
+            var output = new byte[length + 1];
+            var j = 0;
+            foreach (var b in bytes)
+            {
+                if (b != (byte)'\r')
+                    output[j++] = b;
+            }
+
+            output[j] = (byte)'\n';
+            stream.Write(output, 0, output.Length);
+        }
+
+        /// <summary>
+        /// Writes the schema content.
+        /// </summary>
+        private static void WriteSchema<T>(Utf8JsonWriter jtw, string? title, List<Type> types, ConfigTypeMap typeMap) where T : ConfigBase, IRootConfig
+        {
             var type = typeof(T);
-            using var jtw = new Utf8JsonWriter(stream ?? throw new ArgumentNullException(nameof(stream)), new JsonWriterOptions { Indented = true });
 
             jtw.WriteStartObject();
             jtw.WritePropertyName("title");
