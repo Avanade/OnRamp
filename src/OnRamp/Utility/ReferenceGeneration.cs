@@ -74,6 +74,7 @@ namespace OnRamp.Utility
                 names.Add(name, type);
                 types.Add(type);
                 typeMap.ValidatePropertyReplacements(type);
+                ConfigCategories.Resolve(type);
                 var propertyMetadata = ConfigPropertyMetadata.Resolve(type);
                 foreach (var pi in GetProperties(type).Where(p => p.GetCustomAttribute<JsonPropertyNameAttribute>() != null))
                 {

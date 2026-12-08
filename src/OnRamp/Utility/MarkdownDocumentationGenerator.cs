@@ -73,6 +73,67 @@ namespace OnRamp.Utility
         }
 
         /// <summary>
+        /// Gets the GitHub-compatible anchor for the next <paramref name="heading"/> on a page, appending <c>-1</c>, <c>-2</c>, etc. when the slug has already been used by an earlier heading.
+        /// </summary>
+        /// <param name="heading">The heading text.</param>
+        /// <param name="used">The anchors already used by earlier headings on the same page; updated with the returned anchor.</param>
+        /// <returns>The unique anchor.</returns>
+        internal static string ToUniqueMarkdownAnchor(string heading, HashSet<string> used)
+        {
+            var slug = ToMarkdownAnchor(heading);
+            var anchor = slug;
+            for (var i = 1; !used.Add(anchor); i++)
+                anchor = $"{slug}-{i}";
+
+            return anchor;
+        }
+
+        /// <summary>
+        /// Gets the ATX heading (<c>#</c> to <c>######</c>) text within the <paramref name="markdown"/>, in order, ignoring fenced code blocks.
+        /// </summary>
+        /// <param name="markdown">The markdown text.</param>
+        /// <returns>The heading text, with any closing <c>#</c> sequence removed.</returns>
+        internal static IEnumerable<string> GetMarkdownHeadings(string? markdown)
+        {
+            if (string.IsNullOrEmpty(markdown))
+                yield break;
+
+            string? fence = null;
+            foreach (var raw in markdown.Replace("\r\n", "\n").Split('\n'))
+            {
+                var indent = raw.Length - raw.TrimStart(' ').Length;
+                if (indent > 3)
+                    continue;
+
+                var line = raw.Trim();
+                if (fence != null)
+                {
+                    if (line.StartsWith(fence) && line.TrimStart(fence[0]).Length == 0)
+                        fence = null;
+
+                    continue;
+                }
+
+                if (line.StartsWith("```") || line.StartsWith("~~~"))
+                {
+                    fence = new string(line[0], line.Length - line.TrimStart(line[0]).Length);
+                    continue;
+                }
+
+                var level = line.Length - line.TrimStart('#').Length;
+                if (level < 1 || level > 6 || (line.Length > level && line[level] != ' ' && line[level] != '\t'))
+                    continue;
+
+                var text = line[level..].Trim();
+                var closing = text.TrimEnd('#');
+                if (closing.Length == 0 || closing.EndsWith(' ') || closing.EndsWith('\t'))
+                    text = closing.Trim();
+
+                yield return text;
+            }
+        }
+
+        /// <summary>
         /// Writes the markdown for the object.
         /// </summary>
         private static void WriteObject(Type type, ConfigTypeMap typeMap, Func<Type, CodeGenClassAttribute, string> createFileName, string directory, bool includeExample, bool addBreaksBetweenSections, string? tableTitleTextSplitHtml, Action<MarkdownDocumentationGeneratorPropertyData>? propertyData, Action<string>? fileCreation, HashSet<Type> visited)
@@ -159,19 +220,35 @@ namespace OnRamp.Utility
                 }
             }
 
-            var cats = type.GetCustomAttributes<CodeGenCategoryAttribute>();
+            var cats = ConfigCategories.Resolve(type).ToList();
 
-            if (cats.Count() > 1)
+            if (cats.Count > 1)
             {
+                // Anchors are allocated in page order across all headings (including those within the class markdown), matching GitHub's duplicate-heading numbering.
+                var usedAnchors = new HashSet<string>(StringComparer.Ordinal);
+                ToUniqueMarkdownAnchor(title ?? string.Empty, usedAnchors);
+                foreach (var heading in GetMarkdownHeadings(csa.Markdown))
+                    ToUniqueMarkdownAnchor(heading, usedAnchors);
+
+                if (includeExample && !string.IsNullOrEmpty(csa.ExampleMarkdown))
+                {
+                    ToUniqueMarkdownAnchor("Example", usedAnchors);
+                    foreach (var heading in GetMarkdownHeadings(csa.ExampleMarkdown))
+                        ToUniqueMarkdownAnchor(heading, usedAnchors);
+                }
+
+                ToUniqueMarkdownAnchor("Property categories", usedAnchors);
+                var anchors = cats.Select(cat => ToUniqueMarkdownAnchor(cat.Category, usedAnchors)).ToList();
+
                 tw.WriteLine("## Property categories");
                 tw.WriteLine($"The `{csa.Name}` object supports a number of properties that control the generated code output. These properties are separated into a series of logical categories.");
                 tw.WriteLine();
                 tw.WriteLine("Category | Description");
                 tw.WriteLine("-|-");
 
-                foreach (var cat in cats)
+                for (var i = 0; i < cats.Count; i++)
                 {
-                    tw.WriteLine($"[`{cat.Category}`](#{ToMarkdownAnchor(cat.Category)}) | {cat.Title}");
+                    tw.WriteLine($"[`{cats[i].Category}`](#{anchors[i]}) | {cats[i].Title}");
                 }
 
                 tw.WriteLine();

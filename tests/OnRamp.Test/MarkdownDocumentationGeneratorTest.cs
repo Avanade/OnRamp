@@ -77,6 +77,102 @@ namespace OnRamp.Test
         }
 
         /// <summary>
+        /// Verifies repeated heading slugs receive GitHub's page-order numeric suffixes, including when a suffixed slug already exists.
+        /// </summary>
+        [Test]
+        public void HeadingAnchorsAreUniqueWithinPage()
+        {
+            var method = typeof(MarkdownDocumentationGenerator).GetMethod("ToUniqueMarkdownAnchor", BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.That(method, Is.Not.Null);
+            var used = new HashSet<string>();
+            var anchors = new[] { "Foo", "foo", "Foo-1", "FOO", "Bar" }.Select(x => (string)method.Invoke(null, new object[] { x, used })).ToArray();
+            Assert.That(anchors, Is.EqualTo(new[] { "foo", "foo-1", "foo-1-1", "foo-2", "bar" }));
+        }
+
+        /// <summary>
+        /// Verifies category links account for duplicate categories and collisions with the fixed page headings.
+        /// </summary>
+        [Test]
+        public void GenerateDuplicateCategoryAnchors()
+        {
+            using var directory = new TestDirectory();
+            MarkdownDocumentationGenerator.Generate<DuplicateAnchorConfig>(directory: directory.DirectoryPath);
+            var markdown = File.ReadAllText(Path.Combine(directory.DirectoryPath, "Duplicates.md"));
+
+            Assert.That(markdown, Does.Contain("[`Property categories`](#property-categories-1)"));
+            Assert.That(markdown, Does.Contain("[`Duplicates`](#duplicates-1)"));
+            Assert.That(markdown, Does.Contain("[`Entity Framework`](#entity-framework)"));
+            Assert.That(markdown, Does.Contain("[`Entity-Framework`](#entity-framework-1)"));
+        }
+
+        /// <summary>
+        /// Provides categories whose slugs collide with each other and with the generated page headings.
+        /// </summary>
+        [CodeGenClass("Duplicates", Title = "Duplicates.")]
+        [CodeGenCategory("Property categories")]
+        [CodeGenCategory("Duplicates")]
+        [CodeGenCategory("Entity Framework")]
+        [CodeGenCategory("Entity-Framework")]
+        private sealed class DuplicateAnchorConfig : ReferenceRoot<DuplicateAnchorConfig>
+        {
+            /// <summary>
+            /// Gets or sets a property documented in the colliding category.
+            /// </summary>
+            [JsonPropertyName("entityName")]
+            [CodeGenProperty("Entity Framework", Title = "The entity name.")]
+            public string EntityName { get; set; }
+        }
+
+        /// <summary>
+        /// Verifies ATX headings are extracted in order, ignoring fenced code, indented code, non-headings and closing sequences.
+        /// </summary>
+        [Test]
+        public void MarkdownHeadingsExtracted()
+        {
+            var method = typeof(MarkdownDocumentationGenerator).GetMethod("GetMarkdownHeadings", BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.That(method, Is.Not.Null);
+            var markdown = "# One\r\n#NotHeading\n   ## Two ##\n    # Indented code\n```yaml\n# Fenced\n```\n~~~~\n## Fenced too\n~~~\n~~~~\n####### Seven\n###### Six #notclosing";
+            var headings = ((IEnumerable<string>)method.Invoke(null, new object[] { markdown })).ToArray();
+            Assert.That(headings, Is.EqualTo(new[] { "One", "Two", "Six #notclosing" }));
+        }
+
+        /// <summary>
+        /// Verifies category links count headings within the class markdown and example markdown, in page order, excluding fenced code.
+        /// </summary>
+        [Test]
+        public void GenerateCategoryAnchorsAfterEmbeddedHeadings()
+        {
+            using var directory = new TestDirectory();
+            MarkdownDocumentationGenerator.Generate<EmbeddedHeadingConfig>(directory: directory.DirectoryPath);
+            var markdown = File.ReadAllText(Path.Combine(directory.DirectoryPath, "Embedded.md"));
+
+            Assert.That(markdown, Does.Contain("[`Entity Framework`](#entity-framework-1)"));
+            Assert.That(markdown, Does.Contain("[`Usage`](#usage-2)"));
+            Assert.That(markdown, Does.Contain("[`Fenced`](#fenced)"));
+
+            using var noExample = new TestDirectory();
+            MarkdownDocumentationGenerator.Generate<EmbeddedHeadingConfig>(directory: noExample.DirectoryPath, includeExample: false);
+            Assert.That(File.ReadAllText(Path.Combine(noExample.DirectoryPath, "Embedded.md")), Does.Contain("[`Usage`](#usage-1)"));
+        }
+
+        /// <summary>
+        /// Provides class and example markdown containing headings that collide with category names.
+        /// </summary>
+        [CodeGenClass("Embedded", Title = "Embedded headings.", Markdown = "## Entity Framework\nOverview.\n```\n# Fenced\n```\n### Usage", ExampleMarkdown = "#### Usage ##\n``` yaml\nx: 1\n```")]
+        [CodeGenCategory("Entity Framework")]
+        [CodeGenCategory("Usage")]
+        [CodeGenCategory("Fenced")]
+        private sealed class EmbeddedHeadingConfig : ReferenceRoot<EmbeddedHeadingConfig>
+        {
+            /// <summary>
+            /// Gets or sets a property documented in the colliding category.
+            /// </summary>
+            [JsonPropertyName("entityName")]
+            [CodeGenProperty("Entity Framework", Title = "The entity name.")]
+            public string EntityName { get; set; }
+        }
+
+        /// <summary>
         /// Verifies output uses LF line endings and exactly one trailing newline regardless of OS, without a byte order mark.
         /// </summary>
         [Test]

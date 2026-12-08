@@ -467,6 +467,7 @@ Consumers can extend a generator from another project without cloning it. Choose
 |---|---|
 | Add typed configuration properties or specialize a child type | Derive the types and declare `CodeGenReplace` on the derived root. |
 | Change inherited metadata, defaults, or allowed options | Use `CodeGenOverrideProperty` on the derived configuration type. |
+| Change an inherited category's title or description | Re-declare the same `CodeGenCategory` name on the derived type. |
 | Reuse or customize generators and templates | Inherit a base script or override its script/template resources. |
 | Add untyped input or computed values | Use `ExtraProperties`, `CustomProperties`, or an `IConfigEditor`. |
 
@@ -540,6 +541,10 @@ For example, `[CodeGenOverrideProperty(nameof(PropertyConfig.Name), IsMandatory 
 `DefaultValue` replaces the property's declared [`DefaultValueAttribute`](https://learn.microsoft.com/dotnet/api/system.componentmodel.defaultvalueattribute), including an explicit `null`. During preparation, non-null defaults are applied only to writable properties whose current value is null, before mandatory/options validation and the protected `PrepareAsync` override. Existing values, non-nullable value types, and read-only properties are not replaced. An explicit null suppresses an inherited declared default but does not stop custom preparation code from setting a value. Collection/map uniqueness checks also see the effective defaults. Starting with v2.5.0, declared defaults affect runtime preparation as well as references; review existing defaults if that changes your configuration's behavior.
 
 Runtime validation, JSON Schema, Markdown, and Markdown property callbacks use the effective metadata. The generators describe metadata, not arbitrary behavior implemented in `PrepareAsync`.
+
+### Categories
+
+`CodeGenCategory` declarations are inherited, so a derived type documents its base categories plus any it adds, most-derived first. To change an inherited category's `Title` or `Description`, re-declare the same name on the derived type; the derived declaration replaces the inherited one, keeping the inherited category's position, rather than producing a second section. Category names are compared case-insensitively for this, and declaring the same name twice on one type is an error. Every documented property must reference a declared category by its exact (case-sensitive) name; otherwise, preparation and the JSON Schema/Markdown generators throw an `InvalidOperationException` instead of silently omitting the property from the documentation.
 
 ### Use the extended root
 

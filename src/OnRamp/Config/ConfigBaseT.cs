@@ -73,6 +73,7 @@ namespace OnRamp.Config
                 Root = root;
                 Parent = parent;
                 var propertyMetadata = ConfigPropertyMetadata.Resolve(GetType());
+                ConfigCategories.Resolve(GetType());
                 ApplyDefaultValues(this, propertyMetadata);
                 CheckConfiguration(propertyMetadata);
                 await PrepareAsync().ConfigureAwait(false);

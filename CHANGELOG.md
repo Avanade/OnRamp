@@ -13,9 +13,10 @@ Represents the **NuGet** versions.
 - *Enhancement:* Scripts targeting a derived configuration root can inherit scripts targeting the same root or a base root, enabling reuse of base generators.
 - *Enhancement:* Same-name script inheritance continues from the next lookup source, enabling local and assembly-embedded overrides to extend the original script.
 - *Enhancement:* Added the opt-in `PrepareChildAsync` helper for added child configurations, including root/parent context and protection against duplicate helper preparation in the same pass.
+- *Enhancement:* A `CodeGenCategoryAttribute` re-declared on a derived type now overrides the inherited category (title/description), keeping its inherited position, instead of duplicating its documentation section. **Compatibility:** duplicate category names within a single type, and properties referencing an undeclared category (previously silently omitted from the Markdown), now throw an `InvalidOperationException` during preparation and reference generation.
 - *Fixed:* Script inheritance cycles and same-name inheritance without a later source now produce clear errors instead of unbounded recursion.
 - *Fixed:* Script schema and Markdown generation now use scalar metadata for `editorType` and explicit boolean metadata for `genOnce`.
-- *Fixed:* Markdown property-category links now use GitHub-compatible lowercase heading slugs, including multi-word and punctuated categories, without changing heading text.
+- *Fixed:* Markdown property-category links now use GitHub-compatible lowercase heading slugs, including multi-word and punctuated categories, and GitHub's `-1`, `-2` page-order numbering for repeated headings (including headings within class and example markdown), without changing heading text.
 - *Fixed:* Markdown documentation and JSON schema generation now emit LF line endings and a single trailing newline regardless of OS. Regenerate committed docs/schemas once after upgrading; the change is whitespace-only.
 
 ## v2.4.0
