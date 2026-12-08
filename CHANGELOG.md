@@ -3,6 +3,7 @@
 Represents the **NuGet** versions.
 
 ## v2.5.0
+- *Security:* Updated `YamlDotNet` to `18.1.1` to address [CVE-2026-142212](https://www.cve.org/CVERecord?id=CVE-2026-142212) (uncontrolled recursion via a self-aliasing mapping key).
 - *Maintenance:* Aligned NuGet publishing with DbEx: resolve projects relative to the script, validate remote credentials, and clean matching lowercase local-cache identities with explicit errors for unrecognized package names.
 - *Enhancement:* Added immutable `CodeGenArtefact` outcomes, ordered per-file statistics, `GenOnceSkippedCount`, and an `OnArtefactProcessed` hook followed by an optional callback. `ICodeGeneratorRunOptions` supplies callback and verbosity settings without changing the existing argument interfaces.
 - *Enhancement:* Gen-once patterns support opt-in recursive `**/` searches and relative directories, reject rooted paths and `..` traversal, and report the ordinal-first matched path. Generator `tags` flow through inherited scripts into artefact outcomes.
