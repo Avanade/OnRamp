@@ -2,6 +2,10 @@
 
 Represents the **NuGet** versions.
 
+## v2.5.1
+- *Security:* Updated `YamlDotNet` to `18.1.2` to address [CVE-2026-142212](https://github.com/advisories/GHSA-r5w3-c3gf-w53h) (stack exhaustion during recursive YAML node hashing).
+- *Security:* Updated `System.Text.Json` to `10.0.16`, the patched .NET 10 LTS package for [CVE-2026-136570](https://github.com/advisories/GHSA-mr7c-36pq-2g89).
+
 ## v2.5.0
 - *Security:* Updated `YamlDotNet` to `18.1.1` to address [CVE-2026-142212](https://www.cve.org/CVERecord?id=CVE-2026-142212) (uncontrolled recursion via a self-aliasing mapping key).
 - *Maintenance:* Aligned NuGet publishing with DbEx: resolve projects relative to the script, validate remote credentials, and clean matching lowercase local-cache identities with explicit errors for unrecognized package names.
